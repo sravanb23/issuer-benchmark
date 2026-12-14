@@ -65,10 +65,15 @@ def test_aggregate_with_no_contributors_is_null_with_zero_coverage(
     bank = panel.bank_quarters.merge(truth.rows, on=["rssd_id", "report_date"])
     date = bank["report_date"].max()
     at = bank[bank["report_date"] == date]
-    withheld = set(at.loc[~at[f"reported__{IC}"], "rssd_id"])
-    value, coverage = peer_aggregate(results, "interchange_yield", withheld, date)
+    withheld = at[~at[f"reported__{IC}"]]
+    has_cards = withheld["cr_avg_card_loans"].astype("float64") > 0
+    value, coverage = peer_aggregate(results, "interchange_yield", set(withheld["rssd_id"]), date)
     assert value is None
-    assert coverage == Coverage(contributing=0, eligible=len(withheld))
+    assert coverage == Coverage(
+        contributing=0,
+        eligible_not_contributing=int(has_cards.sum()),
+        not_eligible=int((~has_cards).sum()),
+    )
 
 
 def test_unknown_peer_is_an_error_not_a_silent_drop(results: MetricResults) -> None:
@@ -124,3 +129,72 @@ def test_no_public_aggregation_returns_a_bare_number() -> None:
         if inspect.isfunction(obj):
             hint = typing.get_type_hints(obj)["return"]
             assert hint is Aggregate or Aggregate in typing.get_args(hint), (name, hint)
+
+
+# M3.1: eligibility is distinct from availability ------------------------------------
+def _debit_only_disclosers(at: pd.DataFrame) -> pd.DataFrame:
+    """Institutions that disclose interchange (debit 'bank card' interchange) while
+    holding no credit card loans."""
+    return at[at[IC].notna() & (at["cr_avg_card_loans"].astype("float64") == 0)]
+
+
+def test_disclosed_interchange_without_card_loans_is_not_applicable(
+    generated: tuple[SyntheticPanel, GroundTruth], results: MetricResults
+) -> None:
+    from issuer_benchmark.metrics.disclosure import NullReason
+
+    panel, _ = generated
+    bank = panel.bank_quarters
+    debit_only = _debit_only_disclosers(bank)
+    assert len(debit_only) >= 10, "the panel must exercise the case"
+    m = debit_only[["rssd_id", "report_date"]].merge(
+        results.for_metric("interchange_yield"), on=["rssd_id", "report_date"]
+    )
+    assert m["value"].isna().all()
+    assert (m["null_reason"] == NullReason.NOT_APPLICABLE.name).all()
+    assert not (m["null_reason"] == NullReason.ABSENT.name).any()
+    assert m["null_detail"].str.contains("cr_avg_card_loans").all()
+
+
+def test_ineligible_peers_do_not_depress_disclosure_coverage(
+    generated: tuple[SyntheticPanel, GroundTruth], results: MetricResults
+) -> None:
+    panel, truth = generated
+    bank = panel.bank_quarters.merge(truth.rows, on=["rssd_id", "report_date"])
+    date = bank["report_date"].max()
+    at = bank[bank["report_date"] == date]
+    card_holders = set(at.loc[at["cr_avg_card_loans"].astype("float64") > 0, "rssd_id"])
+    debit_only = set(_debit_only_disclosers(at)["rssd_id"])
+    assert debit_only, "need debit-only disclosers at the last date"
+    base_value, base = peer_aggregate(results, "interchange_yield", card_holders, date)
+    mixed_value, mixed = peer_aggregate(
+        results, "interchange_yield", card_holders | debit_only, date
+    )
+    assert mixed.not_eligible == len(debit_only)
+    assert mixed.eligible == base.eligible and mixed.contributing == base.contributing
+    assert mixed.ratio == base.ratio  # unchanged: they are not counted as non-disclosers
+    assert mixed_value == base_value
+    assert mixed.in_group == len(card_holders | debit_only)
+
+
+def test_a_peer_group_with_no_card_business_has_no_ratio_not_zero_percent(
+    generated: tuple[SyntheticPanel, GroundTruth], results: MetricResults
+) -> None:
+    panel, _ = generated
+    at = panel.bank_quarters[
+        panel.bank_quarters["report_date"] == panel.bank_quarters["report_date"].max()
+    ]
+    no_cards = set(at.loc[at["cr_avg_card_loans"].astype("float64") == 0, "rssd_id"])
+    value, coverage = peer_aggregate(
+        results, "interchange_yield", no_cards, at["report_date"].iloc[0]
+    )
+    assert value is None
+    assert coverage.eligible == 0 and coverage.not_eligible == len(no_cards)
+    assert coverage.ratio is None  # not 0.0
+
+
+def test_coverage_counts_are_consistent() -> None:
+    c = Coverage(contributing=3, eligible_not_contributing=2, not_eligible=5)
+    assert (c.eligible, c.in_group, c.ratio) == (5, 10, 0.6)
+    with pytest.raises(ValueError):
+        Coverage(contributing=-1, eligible_not_contributing=0, not_eligible=0)

@@ -12,6 +12,7 @@ from issuer_benchmark.schema.fields import (
     SourceField,
     ThresholdUnit,
     Verification,
+    render_condition,
     render_rule,
 )
 
@@ -27,5 +28,6 @@ __all__ = [
     "SourceField",
     "ThresholdUnit",
     "Verification",
+    "render_condition",
     "render_rule",
 ]

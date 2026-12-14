@@ -65,6 +65,7 @@ def render_metrics_markdown() -> str:
                 f"- Periodicity: {m.periodicity.name}",
                 f"- Disclosure: {m.disclosure.name}",
                 f"- Higher is better: {hib}",
+                f"- Eligibility: {m.eligibility.text if m.eligibility else 'all institutions'}",
                 "",
                 m.notes,
             ]

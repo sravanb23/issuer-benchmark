@@ -14,8 +14,10 @@ Kleene logic combines conditions, so a known False is never masked by an unknown
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import Enum
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -28,9 +30,14 @@ from issuer_benchmark.schema.fields import (
     SourceField,
 )
 
+if TYPE_CHECKING:  # avoid an import cycle: the dictionary imports nothing from here
+    from issuer_benchmark.metrics.dictionary import Eligibility
+
 __all__ = [
     "NullReason",
     "condition_holds",
+    "conditions_hold",
+    "eligibility_status",
     "field_missing_reasons",
     "is_missing",
     "rule_status",
@@ -42,6 +49,7 @@ KEY = ("rssd_id", "report_date")
 class NullReason(Enum):
     """Why a value is null. Precedence (most specific first) follows declaration order."""
 
+    NOT_APPLICABLE = "metric is not meaningful for this institution (eligibility not met)"
     THRESHOLD_GATED = "conditional field not reported: its availability rule is not met"
     NOT_SURVEYED = "institution has no record in the survey release for this date"
     ABSENT = "field missing from the data"
@@ -106,16 +114,28 @@ def condition_holds(condition: Condition, frame: pd.DataFrame) -> pd.Series:
     return holds
 
 
-def rule_status(rule: AvailabilityRule, frame: pd.DataFrame) -> pd.Series:
-    """Whether the rule requires the field to be reported on each row (boolean, NA =
-    undetermined): every condition that applies to the row's filing form must hold.
-    Conditions that do not apply to the row's form do not constrain it."""
+def conditions_hold(conditions: Iterable[Condition], frame: pd.DataFrame) -> pd.Series:
+    """Kleene AND of ``conditions`` on each row (boolean, NA = undetermined). A condition
+    does not constrain a row whose filing form it does not apply to."""
     status = pd.Series(True, index=frame.index, dtype="boolean")
-    for c in rule.conditions:
+    for c in conditions:
         applies = frame["filing_form"].isin([f.value for f in c.forms])
         holds = condition_holds(c, frame)
         status = status & (holds | ~applies.astype("boolean"))
     return status
+
+
+def rule_status(rule: AvailabilityRule, frame: pd.DataFrame) -> pd.Series:
+    """Whether an availability rule requires the field to be reported on each row."""
+    return conditions_hold(rule.conditions, frame)
+
+
+def eligibility_status(eligibility: Eligibility | None, frame: pd.DataFrame) -> pd.Series:
+    """Whether a metric is meaningful on each row (boolean, NA = undetermined). A metric
+    without an eligibility condition is meaningful everywhere."""
+    if eligibility is None:
+        return pd.Series(True, index=frame.index, dtype="boolean")
+    return conditions_hold(eligibility.conditions, frame)
 
 
 def field_missing_reasons(field: SourceField, frame: pd.DataFrame) -> np.ndarray:

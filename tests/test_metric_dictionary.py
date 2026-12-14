@@ -115,12 +115,15 @@ def test_every_attribute_populated(key: str) -> None:
         "disclosure",
         "higher_is_better",
         "notes",
+        "eligibility",  # added in M3.1; None means meaningful for every institution
     }
     for name in names:
         value = getattr(m, name)
         if name == "higher_is_better":
             assert value is None or isinstance(value, bool)
             continue
+        if name == "eligibility":
+            continue  # optional by design; validated in __post_init__
         assert value is not None, name
         if isinstance(value, str):
             assert value.strip(), f"{key}.{name} is empty"
@@ -572,3 +575,35 @@ def test_form_scope_of_call_report_fields() -> None:
             assert f.forms, f.identifier
         else:
             assert not f.forms, f.identifier
+
+
+# M3.1: eligibility ---------------------------------------------------------------
+def test_interchange_yield_declares_card_loan_eligibility_and_its_bias() -> None:
+    m = METRICS["interchange_yield"]
+    assert m.eligibility is not None
+    (c,) = m.eligibility.conditions
+    assert (c.subject, c.operator, c.value) == ("cr_avg_card_loans", Operator.GT, 0)
+    assert c.subject in m.source_fields
+    assert "cr_avg_card_loans" in m.eligibility.text and "[>]" in m.eligibility.text
+    assert "Bank card" in m.label and "credit card" in m.label
+    for phrase in ("debit", "upward-biased", "bias grows as card share falls"):
+        assert phrase in m.notes, phrase
+    others = [k for k, x in METRICS.items() if x.eligibility is not None]
+    assert others == ["interchange_yield"]
+
+
+def test_eligibility_must_reference_the_metrics_own_fields() -> None:
+    from issuer_benchmark.metrics import Eligibility
+
+    stray = Condition(
+        "cr_total_assets", Operator.GT, 0, ThresholdUnit.USD_THOUSANDS, frozenset(FilingForm)
+    )
+    with pytest.raises(ValueError, match="eligibility references"):
+        Metric(
+            **{
+                **_valid_kwargs(),
+                "eligibility": Eligibility((stray,)),
+                "source_fields": ("cr_card_loans",),
+                "formula": "cr_card_loans",
+            }
+        )  # type: ignore[arg-type]

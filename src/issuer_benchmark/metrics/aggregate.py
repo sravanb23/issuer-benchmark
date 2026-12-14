@@ -5,13 +5,18 @@ and cannot be separated by this API. There is no ``.value`` attribute and no con
 to ``float``; the only way to read the number is ``value, coverage = aggregate`` (or
 ``aggregate.unpack()``), which always hands over the coverage with it.
 
-Coverage semantics:
-  eligible      institutions in the peer group that have a row at the report date
-  contributing  eligible institutions whose metric is non-null
-  ratio         contributing / eligible
+Coverage semantics, over the peer group's rows at the report date (three counts):
+  contributing                metric is non-null
+  eligible_not_contributing   metric is meaningful (eligible) but null: not disclosed,
+                              threshold-gated, absent, zero denominator, not surveyed
+  not_eligible                metric is NOT_APPLICABLE (the institution fails the metric's
+                              eligibility condition, e.g. no card loans)
+  eligible = contributing + eligible_not_contributing;  ratio = contributing / eligible
 A null metric never contributes and is never filled. For a threshold-gated metric the
 statistic is therefore taken over disclosers only, and the coverage says so honestly:
-eligible counts the whole peer group, not just the disclosers.
+eligible counts every peer for whom the metric is meaningful, not just the disclosers,
+and an ineligible peer is neither. A peer group with no eligible member has no ratio
+(None), never 0%.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import pandas as pd
 
 from issuer_benchmark.metrics.compute import MetricResults
 from issuer_benchmark.metrics.dictionary import METRICS
+from issuer_benchmark.metrics.disclosure import NullReason
 
 __all__ = ["Aggregate", "Coverage", "Statistic", "aggregate_by_group", "peer_aggregate"]
 
@@ -39,15 +45,35 @@ class Statistic(Enum):
 @dataclass(frozen=True)
 class Coverage:
     contributing: int
-    eligible: int
+    eligible_not_contributing: int
+    not_eligible: int
 
     def __post_init__(self) -> None:
-        if not 0 <= self.contributing <= self.eligible:
-            raise ValueError("coverage requires 0 <= contributing <= eligible")
+        counts = (self.contributing, self.eligible_not_contributing, self.not_eligible)
+        if any(not isinstance(c, int) or c < 0 for c in counts):
+            raise ValueError("coverage counts must be non-negative integers")
+
+    @property
+    def eligible(self) -> int:
+        return self.contributing + self.eligible_not_contributing
+
+    @property
+    def in_group(self) -> int:
+        return self.eligible + self.not_eligible
 
     @property
     def ratio(self) -> float | None:
         return None if self.eligible == 0 else self.contributing / self.eligible
+
+
+def _coverage(rows: pd.DataFrame) -> Coverage:
+    contributing = int(rows["value"].notna().sum())
+    not_eligible = int((rows["null_reason"] == NullReason.NOT_APPLICABLE.name).sum())
+    return Coverage(
+        contributing=contributing,
+        eligible_not_contributing=len(rows) - contributing - not_eligible,
+        not_eligible=not_eligible,
+    )
 
 
 _TOKEN = object()  # only this module can construct an Aggregate
@@ -108,7 +134,8 @@ class Aggregate:
         c = self._coverage
         return (
             f"Aggregate({self.metric} {self.statistic.value} @ {self.report_date.date()}: "
-            f"{self._value!r}, coverage {c.contributing}/{c.eligible})"
+            f"{self._value!r}, coverage {c.contributing}/{c.eligible}, "
+            f"not eligible {c.not_eligible})"
         )
 
 
@@ -146,7 +173,7 @@ def peer_aggregate(
     return Aggregate(
         _TOKEN,
         _statistic(contributing, statistic),
-        Coverage(contributing=int(contributing.size), eligible=len(rows)),
+        _coverage(rows),
         metric=metric,
         statistic=statistic,
         report_date=pd.Timestamp(report_date),
@@ -173,7 +200,7 @@ def aggregate_by_group(
         out[(label, date)] = Aggregate(
             _TOKEN,
             _statistic(contributing, statistic),
-            Coverage(contributing=int(contributing.size), eligible=len(rows)),
+            _coverage(rows),
             metric=metric,
             statistic=statistic,
             report_date=date,
