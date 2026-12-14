@@ -3,6 +3,7 @@
 from issuer_benchmark.metrics.dictionary import (
     METRICS,
     Disclosure,
+    Eligibility,
     Family,
     Metric,
     Periodicity,
@@ -15,6 +16,7 @@ from issuer_benchmark.metrics.dictionary import (
 __all__ = [
     "METRICS",
     "Disclosure",
+    "Eligibility",
     "Family",
     "Metric",
     "Periodicity",

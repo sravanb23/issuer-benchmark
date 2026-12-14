@@ -32,7 +32,12 @@ import numpy as np
 import pandas as pd
 
 from issuer_benchmark.metrics.dictionary import METRICS, Metric, Periodicity
-from issuer_benchmark.metrics.disclosure import NullReason, field_missing_reasons, is_missing
+from issuer_benchmark.metrics.disclosure import (
+    NullReason,
+    eligibility_status,
+    field_missing_reasons,
+    is_missing,
+)
 from issuer_benchmark.schema.fields import FIELDS, Source
 from issuer_benchmark.schema.panel import (
     YTD_FLOW_FIELDS,
@@ -315,6 +320,16 @@ def compute_metrics(
             values, reason, detail = _survey_metric(m, bank, tccp_products)
         else:
             values, reason, detail = _bank_metric(m, bank, quarter, cache)
+        if m.eligibility is not None:
+            # Known-ineligible rows are NOT_APPLICABLE whatever else is true of them: the
+            # metric is not meaningful there, so they are not non-disclosers. Undetermined
+            # eligibility leaves the row to the ordinary null reasons.
+            ineligible = ~eligibility_status(m.eligibility, bank).to_numpy(
+                dtype=bool, na_value=True
+            )
+            values = np.where(ineligible, np.nan, values)
+            reason = np.where(ineligible, NullReason.NOT_APPLICABLE.name, reason)
+            detail = np.where(ineligible, m.eligibility.text, detail)
         null = np.isnan(values)
         parts.append(
             pd.DataFrame(

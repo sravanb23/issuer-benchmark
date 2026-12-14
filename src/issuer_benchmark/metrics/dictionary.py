@@ -22,11 +22,20 @@ from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
 
-from issuer_benchmark.schema.fields import FIELDS, Source
+from issuer_benchmark.schema.fields import (
+    FIELDS,
+    Condition,
+    FilingForm,
+    Operator,
+    Source,
+    ThresholdUnit,
+    render_condition,
+)
 
 __all__ = [
     "METRICS",
     "Disclosure",
+    "Eligibility",
     "Family",
     "Metric",
     "Periodicity",
@@ -80,6 +89,32 @@ _NULL_PHRASE = "evaluates to null"
 
 
 @dataclass(frozen=True)
+class Eligibility:
+    """When a metric is meaningful at all, independent of whether its fields are present.
+
+    Distinct from availability: an available-but-ineligible institution is not a
+    non-discloser. Where every condition is known to fail, the metric is null with reason
+    NOT_APPLICABLE and the institution is excluded from coverage's eligible count.
+    Evaluated by ``issuer_benchmark.metrics.disclosure``; the prose is rendered from the
+    conditions, never written by hand.
+    """
+
+    conditions: tuple[Condition, ...]
+
+    def __post_init__(self) -> None:
+        if not self.conditions or not all(isinstance(c, Condition) for c in self.conditions):
+            raise ValueError("Eligibility needs at least one Condition")
+
+    @property
+    def text(self) -> str:
+        return (
+            "Applicable only when "
+            + " AND ".join(render_condition(c) for c in self.conditions)
+            + "."
+        )
+
+
+@dataclass(frozen=True)
 class Metric:
     key: str
     label: str
@@ -92,8 +127,18 @@ class Metric:
     disclosure: Disclosure
     higher_is_better: bool | None
     notes: str
+    eligibility: Eligibility | None = None  # None: meaningful for every institution
 
     def __post_init__(self) -> None:
+        if self.eligibility is not None:
+            if not isinstance(self.eligibility, Eligibility):
+                raise TypeError(f"{self.key}: eligibility must be an Eligibility")
+            for c in self.eligibility.conditions:
+                for ref in (c.subject, c.of_field):
+                    if ref is not None and ref not in self.source_fields:
+                        raise ValueError(
+                            f"{self.key}: eligibility references {ref}, not a source field"
+                        )
         if not isinstance(self.key, str) or not _SNAKE.match(self.key):
             raise ValueError(f"metric key must be snake_case: {self.key!r}")
         for attr, enum_type in (
@@ -153,8 +198,27 @@ _INTERCHANGE_RULE = (
     "carries a superseded 1-percent-of-revenue threshold, which must not be used. "
     "The gating logic is implemented in M3, which must read this rule from here rather than "
     "restating it. "
-    "Scope: F555 covers bank card (debit) as well as credit card interchange, and is a "
-    "consolidated YTD flow divided by a domestic-offices average balance."
+    "Numerator scope (a limitation to report, not to correct): F555 is 'Bank card and "
+    "credit card interchange fees', so it includes debit (bank card) interchange as well as "
+    "credit card interchange, while the denominator is credit card loans only. The ratio is "
+    "therefore upward-biased for institutions whose debit franchise is large relative to "
+    "their card book, and the bias grows as card share falls. F555 is also a consolidated "
+    "YTD flow divided by a domestic-offices average balance. "
+    "Eligibility: the metric is meaningful only where the institution has non-zero average "
+    "credit card loans; elsewhere it is NOT_APPLICABLE (not a non-discloser) and is "
+    "excluded from coverage's eligible count."
+)
+
+_INTERCHANGE_ELIGIBILITY = Eligibility(
+    conditions=(
+        Condition(
+            subject="cr_avg_card_loans",
+            operator=Operator.GT,
+            value=0,
+            unit=ThresholdUnit.USD_THOUSANDS,
+            forms=frozenset(FilingForm),
+        ),
+    )
 )
 
 _SURVEY_GROUPING = (
@@ -261,7 +325,7 @@ _METRICS: tuple[Metric, ...] = (
     ),
     Metric(
         key="interchange_yield",
-        label="Interchange yield",
+        label="Bank card + credit card interchange / avg card loans",
         family=Family.REVENUE,
         formula="cr_interchange_fees / cr_avg_card_loans",
         source_fields=("cr_interchange_fees", "cr_avg_card_loans", "cr_other_noninterest_income"),
@@ -271,6 +335,7 @@ _METRICS: tuple[Metric, ...] = (
         disclosure=Disclosure.THRESHOLD_GATED,
         higher_is_better=True,
         notes=_INTERCHANGE_RULE,
+        eligibility=_INTERCHANGE_ELIGIBILITY,
     ),
     Metric(
         key="noninterest_income_to_avg_assets",

@@ -39,6 +39,7 @@ __all__ = [
     "SourceField",
     "ThresholdUnit",
     "Verification",
+    "render_condition",
     "render_rule",
 ]
 
@@ -135,8 +136,8 @@ class Condition:
         if not self.forms or not self.forms <= _BOTH_FORMS:
             raise ValueError("Condition.forms must be a non-empty set of FilingForm")
         if self.unit is ThresholdUnit.USD_THOUSANDS:
-            if not isinstance(self.value, int) or self.value <= 0 or self.of_field is not None:
-                raise ValueError("USD_THOUSANDS: value must be a positive int and no of_field")
+            if not isinstance(self.value, int) or self.value < 0 or self.of_field is not None:
+                raise ValueError("USD_THOUSANDS: value must be a non-negative int, no of_field")
         else:
             if not isinstance(self.value, Fraction) or not 0 < self.value < 1:
                 raise ValueError("SHARE_OF_FIELD: value must be a Fraction in (0, 1)")
@@ -174,7 +175,7 @@ def _forms_text(forms: frozenset[FilingForm]) -> str:
 def _usd_text(usd_thousands: int) -> str:
     dollars = usd_thousands * 1000
     text = f"${dollars:,}"
-    if dollars % 1_000_000 == 0:
+    if dollars and dollars % 1_000_000 == 0:
         text += f" (${dollars // 1_000_000:,} million)"
     return text
 
@@ -206,6 +207,11 @@ def _condition_text(c: Condition) -> str:
     else:
         text += ", tested on the same report's amounts (calendar year-to-date for income items)"
     return text
+
+
+def render_condition(c: Condition) -> str:
+    """Human-readable statement of one condition, including the forms it applies to."""
+    return f"on {_forms_text(c.forms)}: {_condition_text(c)}"
 
 
 def render_rule(rule: AvailabilityRule) -> str:

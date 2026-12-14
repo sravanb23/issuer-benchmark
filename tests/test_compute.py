@@ -47,10 +47,14 @@ def test_non_discloser_interchange_yield_is_null_and_threshold_gated(
     bank = panel.bank_quarters
     m = _metric(results, "interchange_yield", bank)
     withheld = ~truth.rows[f"reported__{IC}"].to_numpy()
-    assert withheld.any()
+    eligible = bank["cr_avg_card_loans"].to_numpy("float64") > 0  # M3.1 eligibility
+    assert (withheld & eligible).any()
     assert m.loc[withheld, "value"].isna().all()
-    assert (m.loc[withheld, "null_reason"] == NullReason.THRESHOLD_GATED.name).all()
-    assert m.loc[withheld, "null_detail"].str.contains(f"{IC}:THRESHOLD_GATED").all()
+    gated = withheld & eligible
+    assert (m.loc[gated, "null_reason"] == NullReason.THRESHOLD_GATED.name).all()
+    assert m.loc[gated, "null_detail"].str.contains(f"{IC}:THRESHOLD_GATED").all()
+    # Without card loans the metric is not meaningful: NOT_APPLICABLE, not a non-discloser.
+    assert (m.loc[withheld & ~eligible, "null_reason"] == NullReason.NOT_APPLICABLE.name).all()
     assert not (m["value"] == 0).any(), "a gated interchange must never read as zero"
 
 

@@ -17,7 +17,7 @@ Formulas use source-field identifiers. Call Report income items are calendar yea
 | `deposits_to_assets` | Deposits / total assets | SCALE_MIX | CALL_REPORT | RATIO | n/a |
 | `net_interest_margin` | Net interest margin (%) | REVENUE | UBPR | PERCENT | yes |
 | `card_interest_yield` | Card interest yield | REVENUE | CALL_REPORT | RATIO | yes |
-| `interchange_yield` | Interchange yield | REVENUE | CALL_REPORT | RATIO | yes |
+| `interchange_yield` | Bank card + credit card interchange / avg card loans | REVENUE | CALL_REPORT | RATIO | yes |
 | `noninterest_income_to_avg_assets` | Noninterest income / avg assets | REVENUE | CALL_REPORT | RATIO | yes |
 | `total_revenue_yield` | Total revenue / avg assets | REVENUE | CALL_REPORT | RATIO | yes |
 | `card_net_chargeoff_rate` | Card net charge-off rate | CREDIT | CALL_REPORT | RATIO | no |
@@ -47,6 +47,7 @@ Formulas use source-field identifiers. Call Report income items are calendar yea
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Size, not performance: direction is not meaningful.
 
@@ -61,6 +62,7 @@ Size, not performance: direction is not meaningful.
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Consumer credit card loans outstanding (RC-C Part I item 6.a). Consolidated (RCFD) for FFIEC 031 filers, RCON for 041. Excludes business cards and card-related loans secured by real estate, which RC-C reports elsewhere.
 
@@ -75,6 +77,7 @@ Consumer credit card loans outstanding (RC-C Part I item 6.a). Consolidated (RCF
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Business-mix descriptor: how card-concentrated the loan book is.
 
@@ -89,6 +92,7 @@ Business-mix descriptor: how card-concentrated the loan book is.
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Funding-mix descriptor. cr_deposits_foreign is reported on FFIEC 031 only; treat as 0 for 041 filers, where RCON2200 is already total deposits.
 
@@ -105,6 +109,7 @@ Funding-mix descriptor. cr_deposits_foreign is reported on FFIEC 031 only; treat
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: True
+- Eligibility: all institutions
 
 Taken from the UBPR as published (UBPRE018, Net Interest Income (TE) as a percent of Average Earning Assets); do not rederive from Call Report items. Tax-equivalent and annualized by FFIEC (PCTOFANN).
 
@@ -119,12 +124,13 @@ Taken from the UBPR as published (UBPRE018, Net Interest Income (TE) as a percen
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: True
+- Eligibility: all institutions
 
 Numerator includes interest, fees and similar charges on card loans. Both numerator (RIAD B485) and denominator (RCON B561) are domestic-offices measures, so the scopes match. Numerator is YTD; denominator is the current-quarter average.
 
 ### `interchange_yield`
 
-**Interchange yield**
+**Bank card + credit card interchange / avg card loans**
 
 - Formula: `cr_interchange_fees / cr_avg_card_loans`
 - Source fields: `cr_interchange_fees`, `cr_avg_card_loans`, `cr_other_noninterest_income`
@@ -133,8 +139,9 @@ Numerator includes interest, fees and similar charges on card loans. Both numera
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: THRESHOLD_GATED
 - Higher is better: True
+- Eligibility: Applicable only when on FFIEC 031 and FFIEC 041: cr_avg_card_loans is greater than $0 [>], tested on the same report's amounts (calendar year-to-date for income items).
 
-Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, RIAD F555) only under its availability rule, rendered here from the structured rule in schema.fields: Reported only when BOTH (1) on FFIEC 031 and FFIEC 041: abs(cr_interchange_fees) is greater than $100,000 [>], tested on the same report's amounts (calendar year-to-date for income items) AND (2) on FFIEC 031 and FFIEC 041: abs(cr_interchange_fees) is greater than 7 percent of cr_other_noninterest_income [>], tested on the same report's amounts (calendar year-to-date for income items). Source: FFIEC 031/041 Schedule RI-E instructions, item 1. If either condition fails the bank need not report F555, so a blank F555 means 'not disclosed' and must never be read as zero. Net losses: where a component is a net loss, the threshold is tested on its absolute value and the disclosed amount is reported with a minus sign. The M3 disclosure layer must therefore not assume a disclosed interchange figure is positive, and must apply the threshold to abs(F555). Availability handling: when cr_interchange_fees is not disclosed, interchange_yield evaluates to null; it is never computed with F555 treated as zero. Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC 031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 carries a superseded 1-percent-of-revenue threshold, which must not be used. The gating logic is implemented in M3, which must read this rule from here rather than restating it. Scope: F555 covers bank card (debit) as well as credit card interchange, and is a consolidated YTD flow divided by a domestic-offices average balance.
+Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, RIAD F555) only under its availability rule, rendered here from the structured rule in schema.fields: Reported only when BOTH (1) on FFIEC 031 and FFIEC 041: abs(cr_interchange_fees) is greater than $100,000 [>], tested on the same report's amounts (calendar year-to-date for income items) AND (2) on FFIEC 031 and FFIEC 041: abs(cr_interchange_fees) is greater than 7 percent of cr_other_noninterest_income [>], tested on the same report's amounts (calendar year-to-date for income items). Source: FFIEC 031/041 Schedule RI-E instructions, item 1. If either condition fails the bank need not report F555, so a blank F555 means 'not disclosed' and must never be read as zero. Net losses: where a component is a net loss, the threshold is tested on its absolute value and the disclosed amount is reported with a minus sign. The M3 disclosure layer must therefore not assume a disclosed interchange figure is positive, and must apply the threshold to abs(F555). Availability handling: when cr_interchange_fees is not disclosed, interchange_yield evaluates to null; it is never computed with F555 treated as zero. Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC 031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 carries a superseded 1-percent-of-revenue threshold, which must not be used. The gating logic is implemented in M3, which must read this rule from here rather than restating it. Numerator scope (a limitation to report, not to correct): F555 is 'Bank card and credit card interchange fees', so it includes debit (bank card) interchange as well as credit card interchange, while the denominator is credit card loans only. The ratio is therefore upward-biased for institutions whose debit franchise is large relative to their card book, and the bias grows as card share falls. F555 is also a consolidated YTD flow divided by a domestic-offices average balance. Eligibility: the metric is meaningful only where the institution has non-zero average credit card loans; elsewhere it is NOT_APPLICABLE (not a non-discloser) and is excluded from coverage's eligible count.
 
 ### `noninterest_income_to_avg_assets`
 
@@ -147,6 +154,7 @@ Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. I
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: True
+- Eligibility: all institutions
 
 Total noninterest income (RI 5.m), annualized, over RC-K average total assets.
 
@@ -161,6 +169,7 @@ Total noninterest income (RI 5.m), annualized, over RC-K average total assets.
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: True
+- Eligibility: all institutions
 
 Net interest income is not tax-equivalent here, unlike the UBPR NIM.
 
@@ -177,6 +186,7 @@ Net interest income is not tax-equivalent here, unlike the UBPR NIM.
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Charge-offs net of recoveries, annualized. RI-B charge-offs and recoveries are consolidated, while RC-K B561 is a domestic-offices average: for FFIEC 031 filers with foreign card portfolios the numerator scope is wider than the denominator.
 
@@ -191,6 +201,7 @@ Charge-offs net of recoveries, annualized. RI-B charge-offs and recoveries are c
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Early-stage delinquency, still accruing, as of the report date.
 
@@ -205,6 +216,7 @@ Early-stage delinquency, still accruing, as of the report date.
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Late-stage delinquency. Card loans are commonly kept accruing until charge-off, so the 90+ still-accruing column usually dominates the nonaccrual column.
 
@@ -219,6 +231,7 @@ Late-stage delinquency. Card loans are commonly kept accruing until charge-off, 
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Allowance for credit losses on loans and leases (CECL). Direction is ambiguous: a higher reserve is more conservative but also signals higher expected losses. Denominator includes loans held for sale, which carry no allowance.
 
@@ -233,6 +246,7 @@ Allowance for credit losses on loans and leases (CECL). Direction is ambiguous: 
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Provisions for credit losses on all in-scope financial assets (RI 4, RIAD JJ33), not loans only. JJ33 begins 2019-03-31; earlier history uses RIAD4230.
 
@@ -249,6 +263,7 @@ Provisions for credit losses on all in-scope financial assets (RI 4, RIAD JJ33),
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Taken from the UBPR as published (UBPRE088); do not rederive. FFIEC computes it as PCTOF of two YTD flows (overhead over NII(TE) + noninterest income), so it is not explicitly annualized: the period length cancels and the value is directly comparable with the annualized metrics.
 
@@ -263,6 +278,7 @@ Taken from the UBPR as published (UBPRE088); do not rederive. FFIEC computes it 
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Total noninterest expense (RI 7.e), annualized, over RC-K average total assets.
 
@@ -277,6 +293,7 @@ Total noninterest expense (RI 7.e), annualized, over RC-K average total assets.
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
+- Eligibility: all institutions
 
 Salaries and employee benefits (RI 7.a), annualized.
 
@@ -291,6 +308,7 @@ Salaries and employee benefits (RI 7.a), annualized.
 - Periodicity: POINT_IN_TIME
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: True
+- Eligibility: all institutions
 
 USD thousands of total assets per full-time-equivalent employee at period end. The UBPR's own 'Assets Per Employee' (UBPRE090) is in $ millions; do not mix the two.
 
@@ -307,6 +325,7 @@ USD thousands of total assets per full-time-equivalent employee at period end. T
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: CONDITIONAL
 - Higher is better: False
+- Eligibility: all institutions
 
 Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is structurally 0 for FFIEC 041 filers (no foreign offices); that is a true zero, not a missing value. HK16/HK17 begin 2017-03-31. Availability (CONDITIONAL): cr_avg_other_borrowed_money is subject to a size test that is NOT a current-quarter assets test. Rendered from its structured rule: Reported only when on FFIEC 041: cr_total_assets is at least $100,000,000 ($100 million) [>=], tested on the June 30 report of the previous calendar year; reporting begins with the March 31 report and, once begun, continues until the condition fails for 4 consecutive quarter-ends. Always reported on FFIEC 031. Source: FFIEC 031/041 General Instructions, Shifts in Reporting Status. Where a required denominator component is unavailable because the institution falls below a reporting threshold, cost_of_funds evaluates to null. It is never computed over a partial denominator: silently dropping a term shrinks the denominator, inflates the ratio, and produces a number that looks fine.
 
@@ -321,6 +340,7 @@ Average interest-bearing liabilities = the RC-K quarterly averages of interest-b
 - Periodicity: FLOW_ANNUALIZED
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: True
+- Eligibility: all institutions
 
 Net income attributable to the bank (RI 14), annualized, over RC-K avg assets.
 
@@ -337,6 +357,7 @@ Net income attributable to the bank (RI 14), annualized, over RC-K avg assets.
 - Periodicity: POINT_IN_TIME
 - Disclosure: SURVEY_OPTIONAL
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Survey formula: evaluated over the issuer's product rows (tccp_product_name) and aggregated per (tccp_institution_name, tccp_report_date); median() and mean() ignore products whose value is missing or a declared sentinel. Median across the issuer's surveyed products of each product's 'Purchase APR median' value. What that CFPB column measures is UNVERIFIED (leading hypothesis: the APR offered to a median credit-score tier, not a statistical median); see the tccp_purchase_apr_median TODOs. M4 resolves it against the real workbook. Products with no purchase APR (blank) are excluded. Values are decimal fractions (e.g. 0.2524). 999 is CFPB's 'not offered to this credit tier' sentinel; it appears in the release file as 9.99 and must be scrubbed to missing before the median, never averaged or medianed. Direction is not meaningful for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains (the 25 largest issuers plus a sample), so an issuer may be absent from a release.
 
@@ -351,6 +372,7 @@ Survey formula: evaluated over the issuer's product rows (tccp_product_name) and
 - Periodicity: POINT_IN_TIME
 - Disclosure: SURVEY_OPTIONAL
 - Higher is better: not meaningful
+- Eligibility: all institutions
 
 Survey formula: evaluated over the issuer's product rows (tccp_product_name) and aggregated per (tccp_institution_name, tccp_report_date); median() and mean() ignore products whose value is missing or a declared sentinel. TCCP has no yes/no annual-fee flag. A product carries an annual fee when 'Periodic Fee Type' includes 'Annual'; a populated 'Annual Fee' amount is the cross-check. contains() of a blank 'Periodic Fee Type' is false: in TCCP a blank means no periodic fee is charged (assumption, to be confirmed in M4 against the real workbook). Direction is not meaningful. Coverage as for median_purchase_apr.
 
