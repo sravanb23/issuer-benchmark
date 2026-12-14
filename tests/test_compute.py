@@ -257,3 +257,15 @@ def test_survey_metrics_scrub_sentinels_and_report_not_surveyed(
         .mean()
     )
     assert float(fee.loc[row, "value"].iloc[0]) == pytest.approx(expected)
+
+
+def test_compute_layer_has_no_interchange_special_case() -> None:
+    """If interchange needed code other threshold-gated fields would not, the dictionary's
+    abstraction failed. The compute, disclosure and aggregate modules must not name it."""
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src" / "issuer_benchmark" / "metrics"
+    for name in ("compute.py", "disclosure.py", "aggregate.py"):
+        text = (src / name).read_text(encoding="utf-8").lower()
+        for token in ("interchange", "f555", "cr_interchange_fees"):
+            assert token not in text, f"{name} special-cases {token}"
