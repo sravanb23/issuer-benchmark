@@ -216,6 +216,7 @@ def test_enum_members_are_exactly_the_decided_ones() -> None:
         "ALWAYS_REPORTED",
         "THRESHOLD_GATED",
         "SURVEY_OPTIONAL",
+        "CONDITIONAL",  # added in M1.2 for reporting-threshold availability
     }
 
 
@@ -347,3 +348,68 @@ def test_tccp_median_apr_todos_cover_meaning_and_999_sentinel() -> None:
     todo = FIELDS["tccp_purchase_apr_median"].todo
     assert "TODO 1" in todo and "credit-score tier" in todo
     assert "TODO 2" in todo and "999" in todo and "never averaged" in todo
+
+
+# M1.2: conditional availability -------------------------------------------------
+NULL_PHRASE = "evaluates to null"
+HANDLES_CONDITION = (Disclosure.CONDITIONAL, Disclosure.THRESHOLD_GATED)
+
+
+def _condition_handling_violations(m: Metric) -> list[str]:
+    """A metric that references a CONDITIONAL field must (a) carry a disclosure value
+    that signals conditional availability and (b) state in its notes, naming the field,
+    that it evaluates to null when the field is unavailable. This keeps the rule from
+    being forgotten at compute time (M3)."""
+    conditional = [f for f in m.source_fields if FIELDS[f].is_conditional]
+    problems: list[str] = []
+    if not conditional:
+        return problems
+    if m.disclosure not in HANDLES_CONDITION:
+        problems.append(f"disclosure is {m.disclosure.name}, not CONDITIONAL/THRESHOLD_GATED")
+    if NULL_PHRASE not in m.notes:
+        problems.append(f"notes do not say the metric {NULL_PHRASE!r}")
+    problems += [
+        f"notes do not name conditional field {f}" for f in conditional if f not in m.notes
+    ]
+    return problems
+
+
+@pytest.mark.parametrize("key", list(METRICS))
+def test_metric_using_a_conditional_field_declares_how_it_is_handled(key: str) -> None:
+    assert _condition_handling_violations(METRICS[key]) == []
+
+
+def test_conditional_disclosure_is_backed_by_a_conditional_field() -> None:
+    for m in METRICS.values():
+        if m.disclosure is Disclosure.CONDITIONAL:
+            assert any(FIELDS[f].is_conditional for f in m.source_fields), m.key
+
+
+def test_conditional_fields_are_exactly_the_known_ones() -> None:
+    conditional = {i for i, f in FIELDS.items() if f.is_conditional}
+    assert conditional == {"cr_avg_other_borrowed_money", "cr_interchange_fees"}
+    cond = FIELDS["cr_avg_other_borrowed_money"].availability_condition
+    assert "$100 million" in cond and "FFIEC 041" in cond
+
+
+def test_cost_of_funds_is_conditional_and_never_partial() -> None:
+    m = METRICS["cost_of_funds"]
+    assert m.disclosure is Disclosure.CONDITIONAL
+    assert "cr_avg_other_borrowed_money" in m.source_fields
+    assert NULL_PHRASE in m.notes
+    assert "never computed over a partial denominator" in m.notes
+
+
+def test_conditional_metric_without_null_rule_is_caught() -> None:
+    """The guard itself must fail when the handling statement is missing."""
+    bad = Metric(
+        **_valid_kwargs(
+            key="bad_cost_of_funds",
+            source_fields=("cr_avg_other_borrowed_money",),
+            formula="cr_avg_other_borrowed_money",
+            disclosure=Disclosure.ALWAYS_REPORTED,
+            notes="Forgot to say what happens below the threshold.",
+        )
+    )  # type: ignore[arg-type]
+    problems = _condition_handling_violations(bad)
+    assert len(problems) == 3, problems  # wrong disclosure, no null rule, field not named
