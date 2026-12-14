@@ -1,0 +1,520 @@
+"""Declared source fields: every raw input a metric may reference.
+
+Each ``SourceField`` names one quantity in an agency dataset and records where that
+quantity was verified. Two separate claims are tracked:
+
+``verification``
+    Whether the *identity* of the quantity (the MDRM code, UBPR concept code or
+    column header, and what it measures) was confirmed against the agency's own
+    dictionary. A wrong code here produces a plausible number that is quietly the
+    wrong quantity, so anything not confirmed is ``UNVERIFIED`` and carries a TODO.
+
+``line_item_verified``
+    Whether the printed schedule line number (e.g. "item 6.a") was confirmed. The
+    MDRM dictionary verifies codes, captions and schedules but usually does not
+    print line numbers, and the FFIEC report forms could not be retrieved when this
+    module was written. Line numbers that were not confirmed are recorded as the
+    best available reference and flagged here, with a TODO.
+
+Nothing in this module is computed. It is declarations only.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum
+from types import MappingProxyType
+
+__all__ = ["FIELDS", "Source", "SourceField", "Verification"]
+
+_SNAKE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
+
+
+class Source(Enum):
+    """Agency dataset a field (and a metric) comes from."""
+
+    CALL_REPORT = "FFIEC 031/041 Consolidated Reports of Condition and Income"
+    UBPR = "FFIEC Uniform Bank Performance Report"
+    Y9C = "FR Y-9C Consolidated Financial Statements for Holding Companies"
+    TCCP = "CFPB Terms of Credit Card Plans survey"
+
+
+class Verification(Enum):
+    """Whether the identity of a field was confirmed against the agency dictionary."""
+
+    VERIFIED = "verified"
+    UNVERIFIED = "unverified"
+
+
+@dataclass(frozen=True)
+class SourceField:
+    identifier: str
+    source: Source
+    schedule: str
+    line_item: str
+    codes: tuple[str, ...]
+    description: str
+    verified_url: str
+    verification: Verification
+    line_item_verified: bool
+    todo: str = ""
+
+    def __post_init__(self) -> None:
+        if not _SNAKE.match(self.identifier):
+            raise ValueError(f"SourceField identifier must be snake_case: {self.identifier!r}")
+        if not isinstance(self.source, Source):
+            raise TypeError(f"{self.identifier}: source must be a Source, got {self.source!r}")
+        if not isinstance(self.verification, Verification):
+            raise TypeError(f"{self.identifier}: verification must be a Verification")
+        if not isinstance(self.codes, tuple) or not self.codes:
+            raise ValueError(f"{self.identifier}: codes must be a non-empty tuple")
+        for name in ("schedule", "line_item", "description", "verified_url"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{self.identifier}: {name} must not be empty")
+        needs_todo = self.verification is Verification.UNVERIFIED or not self.line_item_verified
+        if needs_todo and not self.todo.strip():
+            raise ValueError(f"{self.identifier}: anything unverified must carry a TODO")
+
+
+# --- Verification sources ------------------------------------------------------
+# Federal Reserve MDRM data dictionary (the FFIEC Call Report item dictionary),
+# full CSV download, retrieved 2026-12-14. Every Call Report code below was looked
+# up in this file and its current (end date 9999-12-31) row on FFIEC 031 and/or
+# FFIEC 041 was checked against the intended quantity.
+_MDRM = "https://www.federalreserve.gov/apps/mdrm/pdf/MDRM.zip"
+_UBPR_P1 = (
+    "https://cdr.ffiec.gov/CDRDownload/CDR/UserGuide/v191/"
+    "FFIEC%20UBPR%20User%20Guide%20Summary%20Ratios--Page%201_2026-11-18.PDF"
+)
+_UBPR_P3 = (
+    "https://cdr.ffiec.gov/CDRDownload/CDR/UserGuide/v191/"
+    "FFIEC%20UBPR%20User%20Guide%20Noninterest%20Income%20and%20Expenses--Page%203_2026-11-18.PDF"
+)
+# CFPB TCCP: column headers checked in the release workbook itself; definitions in
+# the web data dictionary (last modified 2026-11-18).
+_TCCP_DATA = "https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.xlsx"
+_TCCP_DICT = (
+    "https://www.consumerfinance.gov/data-research/credit-card-data/"
+    "terms-credit-card-plans-survey/data-dictionary/"
+)
+
+_LINE_TODO = (
+    "Confirm the printed line number against the current FFIEC 031/041 report form; "
+    "the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only)."
+)
+
+_V = Verification.VERIFIED
+_U = Verification.UNVERIFIED
+_CR = Source.CALL_REPORT
+
+
+def _cr(
+    identifier: str,
+    schedule: str,
+    line_item: str,
+    codes: tuple[str, ...],
+    description: str,
+    *,
+    line_ok: bool = False,
+    verification: Verification = _V,
+    todo: str = "",
+) -> SourceField:
+    if not line_ok:
+        todo = f"{todo} {_LINE_TODO}".strip()
+    return SourceField(
+        identifier=identifier,
+        source=_CR,
+        schedule=schedule,
+        line_item=line_item,
+        codes=codes,
+        description=description,
+        verified_url=_MDRM,
+        verification=verification,
+        line_item_verified=line_ok,
+        todo=todo,
+    )
+
+
+_FIELDS: tuple[SourceField, ...] = (
+    # ---- Schedule RC: balance sheet -------------------------------------------
+    _cr(
+        "cr_total_assets",
+        "Schedule RC",
+        "item 12",
+        ("RCFD2170", "RCON2170"),
+        "Total assets (MDRM 2170 'TOTAL ASSETS'). RCFD on FFIEC 031, RCON on FFIEC 041.",
+    ),
+    _cr(
+        "cr_total_loans_and_leases",
+        "Schedule RC-C Part I",
+        "item 12",
+        ("RCFD2122", "RCON2122"),
+        "Total loans and leases, net of unearned income (MDRM 2122). RCFD on 031, RCON on 041.",
+    ),
+    _cr(
+        "cr_card_loans",
+        "Schedule RC-C Part I",
+        "item 6.a",
+        ("RCFDB538", "RCONB538"),
+        "Consumer loans: credit cards (MDRM B538). RCFD on 031 (consolidated), RCON on 041.",
+        line_ok=True,  # MDRM descriptions of B514/B561/B575 cite 'RC-C part I item 6.a; B538'
+    ),
+    _cr(
+        "cr_deposits_domestic",
+        "Schedule RC",
+        "item 13.a",
+        ("RCON2200",),
+        "Total deposits (MDRM 2200). In domestic offices on FFIEC 031; all deposits on 041.",
+    ),
+    _cr(
+        "cr_deposits_foreign",
+        "Schedule RC",
+        "item 13.b",
+        ("RCFN2200",),
+        "Total deposits in foreign offices, Edge and Agreement subsidiaries, and IBFs "
+        "(MDRM RCFN2200). Reported on FFIEC 031 only; absent (treat as 0) for 041 filers.",
+    ),
+    _cr(
+        "cr_allowance_loans_leases",
+        "Schedule RC",
+        "item 4.c",
+        ("RCFD3123", "RCON3123"),
+        "Allowance for credit losses on loans and leases (MDRM 3123, caption still "
+        "'ALLOWANCE FOR LOAN AND LEASE LOSSES'; ASU 2016-13 effective for all filers by "
+        "2023-12-31). RCFD on 031, RCON on 041.",
+        line_ok=True,  # MDRM description of RIAD4230 cites 'Schedule RC; item 4.c.; 3123'
+    ),
+    # ---- Schedule RC-N: past due and nonaccrual ---------------------------------
+    _cr(
+        "cr_card_pd_30_89",
+        "Schedule RC-N",
+        "item 5.a, column A",
+        ("RCFDB575", "RCONB575"),
+        "Credit cards past due 30 through 89 days and still accruing (MDRM B575).",
+    ),
+    _cr(
+        "cr_card_pd_90_plus",
+        "Schedule RC-N",
+        "item 5.a, column B",
+        ("RCFDB576", "RCONB576"),
+        "Credit cards past due 90 days or more and still accruing (MDRM B576).",
+    ),
+    _cr(
+        "cr_card_nonaccrual",
+        "Schedule RC-N",
+        "item 5.a, column C",
+        ("RCFDB577", "RCONB577"),
+        "Credit cards in nonaccrual status (MDRM B577).",
+    ),
+    # ---- Schedule RC-K: quarterly averages -------------------------------------
+    _cr(
+        "cr_avg_total_assets",
+        "Schedule RC-K",
+        "item 9",
+        ("RCFD3368", "RCON3368"),
+        "Quarterly average of total assets (MDRM 3368). RCFD on 031, RCON on 041.",
+    ),
+    _cr(
+        "cr_avg_card_loans",
+        "Schedule RC-K",
+        "item 6.a",
+        ("RCONB561",),
+        "Quarterly average of credit card loans in domestic offices (MDRM RCONB561). "
+        "No RCFD variant exists: this average is domestic-offices only on both forms.",
+    ),
+    _cr(
+        "cr_avg_ib_transaction_accounts",
+        "Schedule RC-K",
+        "item 11",
+        ("RCON3485",),
+        "Quarterly average of interest-bearing transaction accounts in domestic offices "
+        "(NOW, ATS, telephone and preauthorized transfer accounts) (MDRM RCON3485).",
+    ),
+    _cr(
+        "cr_avg_savings_deposits",
+        "Schedule RC-K",
+        "item 12.a",
+        ("RCONB563",),
+        "Quarterly average of savings deposits incl. MMDAs, domestic offices (MDRM RCONB563).",
+    ),
+    _cr(
+        "cr_avg_time_deposits_le_250k",
+        "Schedule RC-K",
+        "item 12.b",
+        ("RCONHK16",),
+        "Quarterly average of time deposits of $250,000 or less, domestic offices "
+        "(MDRM RCONHK16, from 2017-03-31).",
+        verification=_U,
+        todo=(
+            "MDRM caption is 'LIABILITIES; NONTRANSACTION ACCOUNTS; TIME DEPOSITS OF 250000 "
+            "OR LESS' with an empty description: it does not state that HK16 is the RC-K "
+            "quarterly average rather than an RC-E balance. Confirm on the FFIEC form."
+        ),
+    ),
+    _cr(
+        "cr_avg_time_deposits_gt_250k",
+        "Schedule RC-K",
+        "item 12.c",
+        ("RCONHK17",),
+        "Quarterly average of time deposits of more than $250,000, domestic offices "
+        "(MDRM RCONHK17, from 2017-03-31).",
+        verification=_U,
+        todo=(
+            "MDRM caption is 'LIABILITIES; NONTRANSACTION ACCOUNTS; TIME DEPOSITS OF MORE "
+            "THAN 250000' with an empty description: it does not state that HK17 is the RC-K "
+            "quarterly average rather than an RC-E balance. Confirm on the FFIEC form."
+        ),
+    ),
+    _cr(
+        "cr_avg_ib_deposits_foreign",
+        "Schedule RC-K",
+        "item 13",
+        ("RCFN3404",),
+        "Quarterly average of interest-bearing deposits in foreign offices, Edge and "
+        "Agreement subsidiaries, and IBFs (MDRM RCFN3404). FFIEC 031 only; 0 for 041 filers.",
+    ),
+    _cr(
+        "cr_avg_fed_funds_purchased_repos",
+        "Schedule RC-K",
+        "item 14",
+        ("RCFD3353", "RCON3353"),
+        "Quarterly average of federal funds purchased and securities sold under agreements "
+        "to repurchase (MDRM 3353).",
+    ),
+    _cr(
+        "cr_avg_other_borrowed_money",
+        "Schedule RC-K",
+        "item 15",
+        ("RCFD3355", "RCON3355"),
+        "Quarterly average of other borrowed money (MDRM 3355).",
+    ),
+    # ---- Schedule RI: income statement (calendar year-to-date flows) -----------
+    _cr(
+        "cr_interest_income_card_loans",
+        "Schedule RI",
+        "item 1.a, credit-card sub-item of loans to individuals",
+        ("RIADB485",),
+        "Interest and fee income on credit card loans in domestic offices, calendar YTD "
+        "(MDRM RIADB485).",
+        todo="Sub-item numbering differs between FFIEC 031 and 041.",
+    ),
+    _cr(
+        "cr_total_interest_expense",
+        "Schedule RI",
+        "item 2.e",
+        ("RIAD4073",),
+        "Total interest expense, calendar YTD (MDRM 4073).",
+    ),
+    _cr(
+        "cr_net_interest_income",
+        "Schedule RI",
+        "item 3",
+        ("RIAD4074",),
+        "Net interest income, calendar YTD (MDRM 4074).",
+    ),
+    _cr(
+        "cr_provisions_for_credit_losses",
+        "Schedule RI",
+        "item 4",
+        ("RIADJJ33",),
+        "Provisions for credit losses on financial assets, calendar YTD (MDRM JJ33, from "
+        "2019-03-31; earlier periods used RIAD4230).",
+    ),
+    _cr(
+        "cr_other_noninterest_income",
+        "Schedule RI",
+        "item 5.l",
+        ("RIADB497",),
+        "Other noninterest income, calendar YTD (MDRM B497). Interchange fees are folded "
+        "into this item unless itemized in Schedule RI-E.",
+    ),
+    _cr(
+        "cr_total_noninterest_income",
+        "Schedule RI",
+        "item 5.m",
+        ("RIAD4079",),
+        "Total noninterest income, calendar YTD (MDRM 4079).",
+    ),
+    _cr(
+        "cr_salaries_and_benefits",
+        "Schedule RI",
+        "item 7.a",
+        ("RIAD4135",),
+        "Salaries and employee benefits, calendar YTD (MDRM 4135).",
+    ),
+    _cr(
+        "cr_total_noninterest_expense",
+        "Schedule RI",
+        "item 7.e",
+        ("RIAD4093",),
+        "Total noninterest expense, calendar YTD (MDRM 4093).",
+    ),
+    _cr(
+        "cr_net_income",
+        "Schedule RI",
+        "item 14",
+        ("RIAD4340",),
+        "Net income (loss) attributable to the bank, calendar YTD (MDRM 4340).",
+    ),
+    _cr(
+        "cr_fte_employees",
+        "Schedule RI Memoranda",
+        "Memorandum item 5",
+        ("RIAD4150",),
+        "Number of full-time equivalent employees at end of current period (MDRM 4150).",
+    ),
+    # ---- Schedule RI-B / RI-E -------------------------------------------------
+    _cr(
+        "cr_card_chargeoffs",
+        "Schedule RI-B Part I",
+        "credit cards line, column A",
+        ("RIADB514",),
+        "Charge-offs on credit card loans, calendar YTD (MDRM B514).",
+    ),
+    _cr(
+        "cr_card_recoveries",
+        "Schedule RI-B Part I",
+        "credit cards line, column B",
+        ("RIADB515",),
+        "Recoveries on credit card loans, calendar YTD (MDRM B515).",
+    ),
+    _cr(
+        "cr_interchange_fees",
+        "Schedule RI-E",
+        "item 1, 'Bank card and credit card interchange fees'",
+        ("RIADF555",),
+        "Bank card and credit card interchange fees, calendar YTD (MDRM F555, from "
+        "2008-03-31). Itemized only above the RI-E disclosure threshold; includes debit "
+        "('bank card') interchange as well as credit card interchange.",
+    ),
+    # ---- UBPR ------------------------------------------------------------------
+    SourceField(
+        identifier="ubpr_net_interest_margin",
+        source=Source.UBPR,
+        schedule="UBPR User's Guide, Summary Ratios--Page 1",
+        line_item="line 21 'Net Int Inc-TE to Avg Earn Assets'",
+        codes=("UBPRE018",),
+        description=(
+            "Net Interest Income (TE) as a percent of Average Earning Assets. FFIEC formula "
+            "PCTOFANN(UBPR4074, UBPRD362): annualized, in percent."
+        ),
+        verified_url=_UBPR_P1,
+        verification=_V,
+        line_item_verified=True,
+    ),
+    SourceField(
+        identifier="ubpr_efficiency_ratio",
+        source=Source.UBPR,
+        schedule="UBPR User's Guide, Noninterest Income and Expenses--Page 3",
+        line_item="line 32 'Efficiency Ratio'",
+        codes=("UBPRE088",),
+        description=(
+            "Total Overhead Expense expressed as a percentage of Net Interest Income (TE) plus "
+            "Noninterest Income. FFIEC formula PCTOF(UBPRE037, UBPRE036): in percent."
+        ),
+        verified_url=_UBPR_P3,
+        verification=_V,
+        line_item_verified=True,
+    ),
+    # ---- CFPB TCCP -------------------------------------------------------------
+    SourceField(
+        identifier="tccp_institution_name",
+        source=Source.TCCP,
+        schedule="TCCP survey data, sheet 'TCCP Survey'",
+        line_item="column 'Institution Name'",
+        codes=("Institution Name",),
+        description=(
+            "Institution issuing the card (text). TCCP carries no RSSD/FDIC/NCUA identifier; "
+            "linking to Call Report filers needs a name crosswalk."
+        ),
+        verified_url=_TCCP_DICT,
+        verification=_V,
+        line_item_verified=True,
+    ),
+    SourceField(
+        identifier="tccp_product_name",
+        source=Source.TCCP,
+        schedule="TCCP survey data, sheet 'TCCP Survey'",
+        line_item="column 'Product Name'",
+        codes=("Product Name",),
+        description=(
+            "Marketing or brand name of the card product. The release workbook header is "
+            "'Product Name'; the web data dictionary calls the same field 'Card Name'."
+        ),
+        verified_url=_TCCP_DATA,
+        verification=_V,
+        line_item_verified=True,
+    ),
+    SourceField(
+        identifier="tccp_report_date",
+        source=Source.TCCP,
+        schedule="TCCP survey data, sheet 'TCCP Survey'",
+        line_item="column 'Report Date'",
+        codes=("Report Date",),
+        description=(
+            "Date as of which data is accurate; the survey collects data for the 6 months "
+            "prior to this date (semiannual: June 30 and December 31)."
+        ),
+        verified_url=_TCCP_DICT,
+        verification=_V,
+        line_item_verified=True,
+    ),
+    SourceField(
+        identifier="tccp_purchase_apr_median",
+        source=Source.TCCP,
+        schedule="TCCP survey data, sheet 'TCCP Survey'",
+        line_item="column 'Purchase APR median'",
+        codes=("Purchase APR median",),
+        description=(
+            "Per-product median purchase APR. Present in the 2025-12-31 release workbook; "
+            "stored mostly as a decimal fraction (e.g. 0.2524) but some rows are in percent "
+            "(e.g. 9.99)."
+        ),
+        verified_url=_TCCP_DATA,
+        verification=_U,
+        todo=(
+            "The column exists in the release workbook but is not defined in the CFPB web data "
+            "dictionary (which lists only 'Purchase APR' and the balance-tier APRs). Confirm "
+            "with CFPB what the median is taken over (credit tiers? accounts?) and its unit."
+        ),
+        line_item_verified=True,
+    ),
+    SourceField(
+        identifier="tccp_periodic_fee_type",
+        source=Source.TCCP,
+        schedule="TCCP survey data, sheet 'TCCP Survey'",
+        line_item="column 'Periodic Fee Type'",
+        codes=("Periodic Fee Type",),
+        description=(
+            "Type of periodic fee charged; multiple selection of Annual, Monthly, Weekly, Other "
+            "(semicolon-separated in the release file, e.g. 'Annual; Other'). Blank if none."
+        ),
+        verified_url=_TCCP_DICT,
+        verification=_V,
+        line_item_verified=True,
+    ),
+    SourceField(
+        identifier="tccp_annual_fee",
+        source=Source.TCCP,
+        schedule="TCCP survey data, sheet 'TCCP Survey'",
+        line_item="column 'Annual Fee'",
+        codes=("Annual Fee",),
+        description="Amount of fee that is charged every year, in dollars.",
+        verified_url=_TCCP_DICT,
+        verification=_V,
+        line_item_verified=True,
+    ),
+)
+
+
+def _index(fields: tuple[SourceField, ...]) -> MappingProxyType[str, SourceField]:
+    out: dict[str, SourceField] = {}
+    for f in fields:
+        if f.identifier in out:
+            raise ValueError(f"duplicate SourceField identifier: {f.identifier}")
+        out[f.identifier] = f
+    return MappingProxyType(out)
+
+
+FIELDS: MappingProxyType[str, SourceField] = _index(_FIELDS)
