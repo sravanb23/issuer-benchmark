@@ -134,7 +134,7 @@ Numerator includes interest, fees and similar charges on card loans. Both numera
 - Disclosure: THRESHOLD_GATED
 - Higher is better: True
 
-Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, RIAD B497) and is itemized separately in Schedule RI-E (cr_interchange_fees, RIAD F555) only when the amount BOTH (1) exceeds $100,000 AND (2) exceeds 7 percent of Schedule RI item 5.l. If either condition fails the bank need not report F555, so a blank F555 means 'not disclosed' and must never be read as zero. The gating logic is implemented in M3, which must read this rule from here rather than restating it. Verification: the $100,000 / 7 percent thresholds are the project's stated rule; the current RI-E instruction text was not retrieved in M1, and the MDRM description of B497 still carries an older 1-percent-of-revenue threshold. Scope: F555 covers bank card (debit) as well as credit card interchange, and is a consolidated YTD flow divided by a domestic-offices average balance.
+Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, RIAD F555) only when the amount BOTH (1) is greater than $100,000 AND (2) exceeds 7 percent of Schedule RI item 5.l. If either condition fails the bank need not report F555, so a blank F555 means 'not disclosed' and must never be read as zero. Net losses: where a component is a net loss, the threshold is tested on its absolute value and the disclosed amount is reported with a minus sign. The M3 disclosure layer must therefore not assume a disclosed interchange figure is positive, and must apply the threshold to abs(F555). Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC 031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 carries a superseded 1-percent-of-revenue threshold, which must not be used. The gating logic is implemented in M3, which must read this rule from here rather than restating it. Scope: F555 covers bank card (debit) as well as credit card interchange, and is a consolidated YTD flow divided by a domestic-offices average balance.
 
 ### `noninterest_income_to_avg_assets`
 
@@ -308,7 +308,7 @@ USD thousands of total assets per full-time-equivalent employee at period end. T
 - Disclosure: ALWAYS_REPORTED
 - Higher is better: False
 
-Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. HK16/HK17 begin 2017-03-31.
+Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. On the FFIEC 041, the other-borrowed-money average is completed only by banks with $100 million or more in total assets. HK16/HK17 begin 2017-03-31.
 
 ### `return_on_assets`
 
@@ -338,7 +338,7 @@ Net income attributable to the bank (RI 14), annualized, over RC-K avg assets.
 - Disclosure: SURVEY_OPTIONAL
 - Higher is better: not meaningful
 
-Median across the issuer's surveyed products of each product's median purchase APR. Products with no purchase APR (blank) are excluded. The CFPB column mixes scales (mostly decimal fractions such as 0.2524, some percents such as 9.99); the loader must normalise to a fraction before the x100. Direction is not meaningful for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains (the 25 largest issuers plus a sample), so an issuer may be absent from a release.
+Median across the issuer's surveyed products of each product's 'Purchase APR median' value. What that CFPB column measures is UNVERIFIED (leading hypothesis: the APR offered to a median credit-score tier, not a statistical median); see the tccp_purchase_apr_median TODOs. M4 resolves it against the real workbook. Products with no purchase APR (blank) are excluded. Values are decimal fractions (e.g. 0.2524). 999 is CFPB's 'not offered to this credit tier' sentinel; it appears in the release file as 9.99 and must be scrubbed to missing before the median, never averaged or medianed. Direction is not meaningful for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains (the 25 largest issuers plus a sample), so an issuer may be absent from a release.
 
 ### `annual_fee_prevalence`
 
@@ -360,7 +360,7 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 
 | Identifier | Source | Schedule / table | Line item | Codes | Identity | Line |
 |---|---|---|---|---|---|---|
-| `cr_total_assets` | CALL_REPORT | Schedule RC | item 12 | `RCFD2170`, `RCON2170` | verified | unverified |
+| `cr_total_assets` | CALL_REPORT | Schedule RC | item 12 | `RCFD2170`, `RCON2170` | verified | verified |
 | `cr_total_loans_and_leases` | CALL_REPORT | Schedule RC-C Part I | item 12 | `RCFD2122`, `RCON2122` | verified | unverified |
 | `cr_card_loans` | CALL_REPORT | Schedule RC-C Part I | item 6.a | `RCFDB538`, `RCONB538` | verified | verified |
 | `cr_deposits_domestic` | CALL_REPORT | Schedule RC | item 13.a | `RCON2200` | verified | unverified |
@@ -369,20 +369,20 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 | `cr_card_pd_30_89` | CALL_REPORT | Schedule RC-N | item 5.a, column A | `RCFDB575`, `RCONB575` | verified | unverified |
 | `cr_card_pd_90_plus` | CALL_REPORT | Schedule RC-N | item 5.a, column B | `RCFDB576`, `RCONB576` | verified | unverified |
 | `cr_card_nonaccrual` | CALL_REPORT | Schedule RC-N | item 5.a, column C | `RCFDB577`, `RCONB577` | verified | unverified |
-| `cr_avg_total_assets` | CALL_REPORT | Schedule RC-K | item 9 | `RCFD3368`, `RCON3368` | verified | unverified |
-| `cr_avg_card_loans` | CALL_REPORT | Schedule RC-K | item 6.a | `RCONB561` | verified | unverified |
-| `cr_avg_ib_transaction_accounts` | CALL_REPORT | Schedule RC-K | item 11 | `RCON3485` | verified | unverified |
-| `cr_avg_savings_deposits` | CALL_REPORT | Schedule RC-K | item 12.a | `RCONB563` | verified | unverified |
-| `cr_avg_time_deposits_le_250k` | CALL_REPORT | Schedule RC-K | item 12.b | `RCONHK16` | **UNVERIFIED** | unverified |
-| `cr_avg_time_deposits_gt_250k` | CALL_REPORT | Schedule RC-K | item 12.c | `RCONHK17` | **UNVERIFIED** | unverified |
-| `cr_avg_ib_deposits_foreign` | CALL_REPORT | Schedule RC-K | item 13 | `RCFN3404` | verified | unverified |
-| `cr_avg_fed_funds_purchased_repos` | CALL_REPORT | Schedule RC-K | item 14 | `RCFD3353`, `RCON3353` | verified | unverified |
-| `cr_avg_other_borrowed_money` | CALL_REPORT | Schedule RC-K | item 15 | `RCFD3355`, `RCON3355` | verified | unverified |
+| `cr_avg_total_assets` | CALL_REPORT | Schedule RC-K | item 9 | `RCFD3368`, `RCON3368` | verified | verified |
+| `cr_avg_card_loans` | CALL_REPORT | Schedule RC-K | FFIEC 041 item 6.d.(1); FFIEC 031 item 6.a.(5)(a) | `RCONB561` | verified | verified |
+| `cr_avg_ib_transaction_accounts` | CALL_REPORT | Schedule RC-K | item 10 | `RCON3485` | verified | verified |
+| `cr_avg_savings_deposits` | CALL_REPORT | Schedule RC-K | item 11.a | `RCONB563` | verified | verified |
+| `cr_avg_time_deposits_le_250k` | CALL_REPORT | Schedule RC-K | item 11.b | `RCONHK16` | verified | verified |
+| `cr_avg_time_deposits_gt_250k` | CALL_REPORT | Schedule RC-K | item 11.c | `RCONHK17` | verified | verified |
+| `cr_avg_ib_deposits_foreign` | CALL_REPORT | Schedule RC-K | FFIEC 031 item 12 (not on FFIEC 041) | `RCFN3404` | verified | verified |
+| `cr_avg_fed_funds_purchased_repos` | CALL_REPORT | Schedule RC-K | FFIEC 041 item 12; FFIEC 031 item 13 | `RCFD3353`, `RCON3353` | verified | verified |
+| `cr_avg_other_borrowed_money` | CALL_REPORT | Schedule RC-K | FFIEC 041 item 13; FFIEC 031 item 14 | `RCFD3355`, `RCON3355` | verified | verified |
 | `cr_interest_income_card_loans` | CALL_REPORT | Schedule RI | item 1.a, credit-card sub-item of loans to individuals | `RIADB485` | verified | unverified |
 | `cr_total_interest_expense` | CALL_REPORT | Schedule RI | item 2.e | `RIAD4073` | verified | unverified |
 | `cr_net_interest_income` | CALL_REPORT | Schedule RI | item 3 | `RIAD4074` | verified | unverified |
 | `cr_provisions_for_credit_losses` | CALL_REPORT | Schedule RI | item 4 | `RIADJJ33` | verified | unverified |
-| `cr_other_noninterest_income` | CALL_REPORT | Schedule RI | item 5.l | `RIADB497` | verified | unverified |
+| `cr_other_noninterest_income` | CALL_REPORT | Schedule RI | item 5.l | `RIADB497` | verified | verified |
 | `cr_total_noninterest_income` | CALL_REPORT | Schedule RI | item 5.m | `RIAD4079` | verified | unverified |
 | `cr_salaries_and_benefits` | CALL_REPORT | Schedule RI | item 7.a | `RIAD4135` | verified | unverified |
 | `cr_total_noninterest_expense` | CALL_REPORT | Schedule RI | item 7.e | `RIAD4093` | verified | unverified |
@@ -390,7 +390,7 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 | `cr_fte_employees` | CALL_REPORT | Schedule RI Memoranda | Memorandum item 5 | `RIAD4150` | verified | unverified |
 | `cr_card_chargeoffs` | CALL_REPORT | Schedule RI-B Part I | credit cards line, column A | `RIADB514` | verified | unverified |
 | `cr_card_recoveries` | CALL_REPORT | Schedule RI-B Part I | credit cards line, column B | `RIADB515` | verified | unverified |
-| `cr_interchange_fees` | CALL_REPORT | Schedule RI-E | item 1, 'Bank card and credit card interchange fees' | `RIADF555` | verified | unverified |
+| `cr_interchange_fees` | CALL_REPORT | Schedule RI-E | item 1.f, 'Bank card and credit card interchange fees' | `RIADF555` | verified | verified |
 | `ubpr_net_interest_margin` | UBPR | UBPR User's Guide, Summary Ratios--Page 1 | line 21 'Net Int Inc-TE to Avg Earn Assets' | `UBPRE018` | verified | verified |
 | `ubpr_efficiency_ratio` | UBPR | UBPR User's Guide, Noninterest Income and Expenses--Page 3 | line 32 'Efficiency Ratio' | `UBPRE088` | verified | verified |
 | `tccp_institution_name` | TCCP | TCCP survey data, sheet 'TCCP Survey' | column 'Institution Name' | `Institution Name` | verified | verified |
@@ -402,27 +402,16 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 
 ## Open verification TODOs
 
-- `cr_total_assets`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_total_loans_and_leases`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_deposits_domestic`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_deposits_foreign`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_card_pd_30_89`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_card_pd_90_plus`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_card_nonaccrual`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_total_assets`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_card_loans`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_ib_transaction_accounts`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_savings_deposits`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_time_deposits_le_250k`: MDRM caption is 'LIABILITIES; NONTRANSACTION ACCOUNTS; TIME DEPOSITS OF 250000 OR LESS' with an empty description: it does not state that HK16 is the RC-K quarterly average rather than an RC-E balance. Confirm on the FFIEC form. Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_time_deposits_gt_250k`: MDRM caption is 'LIABILITIES; NONTRANSACTION ACCOUNTS; TIME DEPOSITS OF MORE THAN 250000' with an empty description: it does not state that HK17 is the RC-K quarterly average rather than an RC-E balance. Confirm on the FFIEC form. Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_ib_deposits_foreign`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_fed_funds_purchased_repos`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_avg_other_borrowed_money`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_interest_income_card_loans`: Sub-item numbering differs between FFIEC 031 and 041. Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_total_interest_expense`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_net_interest_income`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_provisions_for_credit_losses`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_other_noninterest_income`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_total_noninterest_income`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_salaries_and_benefits`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_total_noninterest_expense`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
@@ -430,5 +419,4 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 - `cr_fte_employees`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_card_chargeoffs`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
 - `cr_card_recoveries`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `cr_interchange_fees`: Confirm the printed line number against the current FFIEC 031/041 report form; the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only).
-- `tccp_purchase_apr_median`: The column exists in the release workbook but is not defined in the CFPB web data dictionary (which lists only 'Purchase APR' and the balance-tier APRs). Confirm with CFPB what the median is taken over (credit tiers? accounts?) and its unit.
+- `tccp_purchase_apr_median`: TODO 1 (meaning): leading hypothesis is that 'Purchase APR median' is the APR offered to one credit-score tier (a 'median' tier), not a statistical median across the product's balance tiers. Evidence for: the 999 sentinel appears in this column (26 rows) and in the tier columns, but never in 'min' or 'max', so it behaves like an entered tier field. Evidence still to reconcile: in the 2025-12-31 workbook it sits between 'min' and 'max' (not between tier columns), lies within [min, max] in all 599 clean rows, and equals one of the no score/poor/good/great APRs in only 166 of them. M4 resolves this against the real workbook and CFPB's submission instructions. TODO 2 (sentinel): CFPB instructs issuers to enter 999 for credit-tier fields to which a product is not offered. 999 is a sentinel, appearing in the release file as 9.99, and must be scrubbed to missing, never averaged or medianed.
