@@ -126,14 +126,20 @@ _AVG_IB_LIABILITIES = (
 _INTERCHANGE_RULE = (
     "Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is "
     "folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, "
-    "RIAD B497) and is itemized separately in Schedule RI-E (cr_interchange_fees, RIAD F555) "
-    "only when the amount BOTH (1) exceeds $100,000 AND (2) exceeds 7 percent of Schedule RI "
-    "item 5.l. If either condition fails the bank need not report F555, so a blank F555 means "
-    "'not disclosed' and must never be read as zero. The gating logic is implemented in M3, "
-    "which must read this rule from here rather than restating it. "
-    "Verification: the $100,000 / 7 percent thresholds are the project's stated rule; the "
-    "current RI-E instruction text was not retrieved in M1, and the MDRM description of B497 "
-    "still carries an older 1-percent-of-revenue threshold. "
+    "RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, "
+    "RIAD F555) only when the amount BOTH (1) is greater than $100,000 AND (2) exceeds "
+    "7 percent of Schedule RI item 5.l. If either condition fails the bank need not report "
+    "F555, so a blank F555 means 'not disclosed' and must never be read as zero. "
+    "Net losses: where a component is a net loss, the threshold is tested on its absolute "
+    "value and the disclosed amount is reported with a minus sign. The M3 disclosure layer "
+    "must therefore not assume a disclosed interchange figure is positive, and must apply "
+    "the threshold to abs(F555). "
+    "Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC "
+    "031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/"
+    "call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 "
+    "carries a superseded 1-percent-of-revenue threshold, which must not be used. "
+    "The gating logic is implemented in M3, which must read this rule from here rather than "
+    "restating it. "
     "Scope: F555 covers bank card (debit) as well as credit card interchange, and is a "
     "consolidated YTD flow divided by a domestic-offices average balance."
 )
@@ -440,7 +446,9 @@ _METRICS: tuple[Metric, ...] = (
             "bearing deposits and borrowings. RC-K has no average for subordinated notes or "
             "trading liabilities, whose interest is nonetheless in total interest expense, so "
             "the ratio is slightly overstated for issuers with material sub debt. "
-            "cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. HK16/HK17 begin 2017-03-31."
+            "cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. On the FFIEC 041, the "
+            "other-borrowed-money average is completed only by banks with $100 million or more "
+            "in total assets. HK16/HK17 begin 2017-03-31."
         ),
     ),
     Metric(
@@ -477,10 +485,14 @@ _METRICS: tuple[Metric, ...] = (
         disclosure=Disclosure.SURVEY_OPTIONAL,
         higher_is_better=None,
         notes=(
-            "Median across the issuer's surveyed products of each product's median purchase "
-            "APR. Products with no purchase APR (blank) are excluded. The CFPB column mixes "
-            "scales (mostly decimal fractions such as 0.2524, some percents such as 9.99); the "
-            "loader must normalise to a fraction before the x100. Direction is not meaningful "
+            "Median across the issuer's surveyed products of each product's 'Purchase APR "
+            "median' value. What that CFPB column measures is UNVERIFIED (leading hypothesis: "
+            "the APR offered to a median credit-score tier, not a statistical median); see the "
+            "tccp_purchase_apr_median TODOs. M4 resolves it against the real workbook. "
+            "Products with no purchase APR (blank) are excluded. Values are decimal fractions "
+            "(e.g. 0.2524). 999 is CFPB's 'not offered to this credit tier' sentinel; it appears "
+            "in the release file as 9.99 and must be scrubbed to missing before the median, "
+            "never averaged or medianed. Direction is not meaningful "
             "for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains "
             "(the 25 largest issuers plus a sample), so an issuer may be absent from a release."
         ),

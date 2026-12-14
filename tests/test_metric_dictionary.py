@@ -273,7 +273,8 @@ def test_unverified_fields_carry_a_todo() -> None:
 
 
 def test_fields_cite_an_agency_url() -> None:
-    agency = ("federalreserve.gov", "ffiec.gov", "consumerfinance.gov")
+    # fdic.gov hosts the FFIEC Call Report instructions (FDIC is an FFIEC member agency).
+    agency = ("federalreserve.gov", "ffiec.gov", "consumerfinance.gov", "fdic.gov")
     for f in FIELDS.values():
         assert f.verified_url.startswith("https://"), f.identifier
         assert any(d in f.verified_url for d in agency), (f.identifier, f.verified_url)
@@ -292,3 +293,57 @@ def test_unverified_field_cannot_be_declared_without_todo() -> None:
             verification=Verification.UNVERIFIED,
             line_item_verified=True,
         )
+
+
+# M1 follow-up -------------------------------------------------------------------
+def test_verified_fields_carry_a_verification_url() -> None:
+    agency = ("federalreserve.gov", "ffiec.gov", "consumerfinance.gov", "fdic.gov")
+    for f in FIELDS.values():
+        if f.verification is Verification.VERIFIED:
+            assert f.verified_url.strip(), f.identifier
+            assert f.verified_url.startswith("https://"), f.identifier
+            assert any(d in f.verified_url for d in agency), (f.identifier, f.verified_url)
+
+
+def test_unverified_set_is_exactly_the_known_open_items() -> None:
+    # Changing this set must be a deliberate, reviewed decision.
+    unverified = {i for i, f in FIELDS.items() if f.verification is Verification.UNVERIFIED}
+    assert unverified == {"tccp_purchase_apr_median"}
+
+
+@pytest.mark.parametrize(
+    ("identifier", "line_item"),
+    [
+        ("cr_avg_total_assets", "item 9"),
+        ("cr_avg_card_loans", "FFIEC 041 item 6.d.(1); FFIEC 031 item 6.a.(5)(a)"),
+        ("cr_avg_ib_transaction_accounts", "item 10"),
+        ("cr_avg_savings_deposits", "item 11.a"),
+        ("cr_avg_time_deposits_le_250k", "item 11.b"),
+        ("cr_avg_time_deposits_gt_250k", "item 11.c"),
+        ("cr_avg_ib_deposits_foreign", "FFIEC 031 item 12 (not on FFIEC 041)"),
+        ("cr_avg_fed_funds_purchased_repos", "FFIEC 041 item 12; FFIEC 031 item 13"),
+        ("cr_avg_other_borrowed_money", "FFIEC 041 item 13; FFIEC 031 item 14"),
+    ],
+)
+def test_rc_k_line_numbers_match_the_ffiec_instructions(identifier: str, line_item: str) -> None:
+    f = FIELDS[identifier]
+    assert f.schedule == "Schedule RC-K"
+    assert f.line_item == line_item
+    assert f.line_item_verified
+    assert f.verification is Verification.VERIFIED
+    assert not f.todo
+
+
+def test_interchange_notes_carry_the_net_loss_rule_and_reject_mdrm_threshold() -> None:
+    notes = METRICS["interchange_yield"].notes
+    assert "absolute value" in notes
+    assert "minus sign" in notes
+    assert "not assume a disclosed interchange figure is positive" in notes
+    assert "superseded 1-percent" in notes and "must not be used" in notes
+    assert "RI-E" in notes and "fdic.gov" in notes
+
+
+def test_tccp_median_apr_todos_cover_meaning_and_999_sentinel() -> None:
+    todo = FIELDS["tccp_purchase_apr_median"].todo
+    assert "TODO 1" in todo and "credit-score tier" in todo
+    assert "TODO 2" in todo and "999" in todo and "never averaged" in todo

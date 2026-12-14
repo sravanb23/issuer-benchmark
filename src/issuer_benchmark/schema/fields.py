@@ -12,9 +12,9 @@ quantity was verified. Two separate claims are tracked:
 ``line_item_verified``
     Whether the printed schedule line number (e.g. "item 6.a") was confirmed. The
     MDRM dictionary verifies codes, captions and schedules but usually does not
-    print line numbers, and the FFIEC report forms could not be retrieved when this
-    module was written. Line numbers that were not confirmed are recorded as the
-    best available reference and flagged here, with a TODO.
+    print line numbers. Line numbers are verified against the FFIEC Call Report
+    instructions where those have been read (Schedules RC-K and RI-E so far); the
+    rest are recorded as the best available reference and flagged, with a TODO.
 
 Nothing in this module is computed. It is declarations only.
 """
@@ -91,6 +91,15 @@ _UBPR_P3 = (
     "https://cdr.ffiec.gov/CDRDownload/CDR/UserGuide/v191/"
     "FFIEC%20UBPR%20User%20Guide%20Noninterest%20Income%20and%20Expenses--Page%203_2026-11-18.PDF"
 )
+# FFIEC Call Report instructions (FFIEC 031 and 041), hosted by the FDIC. Text extracted
+# and read 2026-12-14. RC-K revision dated 3-24; RI-E item 1 revision dated 6-18.
+# RC-K prints separate FFIEC 041 / FFIEC 031 item-number columns where they differ.
+_FDIC_RCK = (
+    "https://www.fdic.gov/bank-financial-reports/ffiec-031-041-schedule-rc-k-quarterly-averages.pdf"
+)
+_FDIC_RIE = (
+    "https://www.fdic.gov/resources/bankers/call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf"
+)
 # CFPB TCCP: column headers checked in the release workbook itself; definitions in
 # the web data dictionary (last modified 2026-11-18).
 _TCCP_DATA = "https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.xlsx"
@@ -119,6 +128,7 @@ def _cr(
     line_ok: bool = False,
     verification: Verification = _V,
     todo: str = "",
+    url: str = _MDRM,
 ) -> SourceField:
     if not line_ok:
         todo = f"{todo} {_LINE_TODO}".strip()
@@ -129,7 +139,7 @@ def _cr(
         line_item=line_item,
         codes=codes,
         description=description,
-        verified_url=_MDRM,
+        verified_url=url,
         verification=verification,
         line_item_verified=line_ok,
         todo=todo,
@@ -144,6 +154,8 @@ _FIELDS: tuple[SourceField, ...] = (
         "item 12",
         ("RCFD2170", "RCON2170"),
         "Total assets (MDRM 2170 'TOTAL ASSETS'). RCFD on FFIEC 031, RCON on FFIEC 041.",
+        line_ok=True,  # RC-K item 9 instructions: 'Total assets,' on Schedule RC, item 12
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_total_loans_and_leases",
@@ -208,86 +220,102 @@ _FIELDS: tuple[SourceField, ...] = (
         "Credit cards in nonaccrual status (MDRM B577).",
     ),
     # ---- Schedule RC-K: quarterly averages -------------------------------------
+    # Line numbers verified against the RC-K instructions (_FDIC_RCK). Where the 041 and
+    # 031 numbering differ, both are given. Codes verified in MDRM: B561, 3485, B563, HK16
+    # and HK17 exist only as RCON (no RCFD variant on either form), consistent with the
+    # instructions' "(in domestic offices)" captions.
     _cr(
         "cr_avg_total_assets",
         "Schedule RC-K",
         "item 9",
         ("RCFD3368", "RCON3368"),
         "Quarterly average of total assets (MDRM 3368). RCFD on 031, RCON on 041.",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_card_loans",
         "Schedule RC-K",
-        "item 6.a",
+        "FFIEC 041 item 6.d.(1); FFIEC 031 item 6.a.(5)(a)",
         ("RCONB561",),
-        "Quarterly average of credit card loans in domestic offices (MDRM RCONB561). "
-        "No RCFD variant exists: this average is domestic-offices only on both forms.",
+        "Quarterly average of credit card loans in domestic offices (MDRM RCONB561), as "
+        "defined for Schedule RC-C, part I, item 6.a, column B. No RCFD variant exists: this "
+        "average is domestic-offices only on both forms.",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_ib_transaction_accounts",
         "Schedule RC-K",
-        "item 11",
+        "item 10",
         ("RCON3485",),
         "Quarterly average of interest-bearing transaction accounts in domestic offices "
-        "(NOW, ATS, telephone and preauthorized transfer accounts) (MDRM RCON3485).",
+        "(interest-bearing demand, NOW, ATS, telephone and preauthorized transfer accounts) "
+        "(MDRM RCON3485).",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_savings_deposits",
         "Schedule RC-K",
-        "item 12.a",
+        "item 11.a",
         ("RCONB563",),
         "Quarterly average of savings deposits incl. MMDAs, domestic offices (MDRM RCONB563).",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_time_deposits_le_250k",
         "Schedule RC-K",
-        "item 12.b",
+        "item 11.b",
         ("RCONHK16",),
-        "Quarterly average of time deposits of $250,000 or less, domestic offices "
-        "(MDRM RCONHK16, from 2017-03-31).",
-        verification=_U,
-        todo=(
-            "MDRM caption is 'LIABILITIES; NONTRANSACTION ACCOUNTS; TIME DEPOSITS OF 250000 "
-            "OR LESS' with an empty description: it does not state that HK16 is the RC-K "
-            "quarterly average rather than an RC-E balance. Confirm on the FFIEC form."
-        ),
+        "Quarterly average of time deposits of $250,000 or less, domestic offices, as defined "
+        "for RC-E (part I) Memorandum items 2.b and 2.c (MDRM RCONHK16, from 2017-03-31). "
+        "This is the RC-K average, not an RC-E balance.",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_time_deposits_gt_250k",
         "Schedule RC-K",
-        "item 12.c",
+        "item 11.c",
         ("RCONHK17",),
-        "Quarterly average of time deposits of more than $250,000, domestic offices "
-        "(MDRM RCONHK17, from 2017-03-31).",
-        verification=_U,
-        todo=(
-            "MDRM caption is 'LIABILITIES; NONTRANSACTION ACCOUNTS; TIME DEPOSITS OF MORE "
-            "THAN 250000' with an empty description: it does not state that HK17 is the RC-K "
-            "quarterly average rather than an RC-E balance. Confirm on the FFIEC form."
-        ),
+        "Quarterly average of time deposits of more than $250,000, domestic offices, as "
+        "defined for RC-E (part I) Memorandum item 2.d (MDRM RCONHK17, from 2017-03-31). This "
+        "is the RC-K average, not the RC-E balance (which is RCON J474).",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_ib_deposits_foreign",
         "Schedule RC-K",
-        "item 13",
+        "FFIEC 031 item 12 (not on FFIEC 041)",
         ("RCFN3404",),
         "Quarterly average of interest-bearing deposits in foreign offices, Edge and "
         "Agreement subsidiaries, and IBFs (MDRM RCFN3404). FFIEC 031 only; 0 for 041 filers.",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_fed_funds_purchased_repos",
         "Schedule RC-K",
-        "item 14",
+        "FFIEC 041 item 12; FFIEC 031 item 13",
         ("RCFD3353", "RCON3353"),
         "Quarterly average of federal funds purchased and securities sold under agreements "
         "to repurchase (MDRM 3353).",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_other_borrowed_money",
         "Schedule RC-K",
-        "item 15",
+        "FFIEC 041 item 13; FFIEC 031 item 14",
         ("RCFD3355", "RCON3355"),
-        "Quarterly average of other borrowed money (MDRM 3355).",
+        "Quarterly average of the fully consolidated bank's other borrowed money (MDRM 3355). "
+        "On the FFIEC 041 this item is completed only by banks with $100 million or more in "
+        "total assets.",
+        line_ok=True,
+        url=_FDIC_RCK,
     ),
     # ---- Schedule RI: income statement (calendar year-to-date flows) -----------
     _cr(
@@ -327,7 +355,10 @@ _FIELDS: tuple[SourceField, ...] = (
         "item 5.l",
         ("RIADB497",),
         "Other noninterest income, calendar YTD (MDRM B497). Interchange fees are folded "
-        "into this item unless itemized in Schedule RI-E.",
+        "into this item; RI-E item 1 itemizes components above the disclosure threshold. "
+        "MDRM's B497 description states a superseded 1-percent threshold: do not use it.",
+        line_ok=True,  # RI-E item 1 instructions: 'Schedule RI, item 5.l, Other noninterest income'
+        url=_FDIC_RIE,
     ),
     _cr(
         "cr_total_noninterest_income",
@@ -382,11 +413,14 @@ _FIELDS: tuple[SourceField, ...] = (
     _cr(
         "cr_interchange_fees",
         "Schedule RI-E",
-        "item 1, 'Bank card and credit card interchange fees'",
+        "item 1.f, 'Bank card and credit card interchange fees'",
         ("RIADF555",),
         "Bank card and credit card interchange fees, calendar YTD (MDRM F555, from "
-        "2008-03-31). Itemized only above the RI-E disclosure threshold; includes debit "
-        "('bank card') interchange as well as credit card interchange.",
+        "2008-03-31). Itemized only above the RI-E disclosure threshold; may be negative "
+        "(net losses are reported with a minus sign); includes debit ('bank card') "
+        "interchange as well as credit card interchange.",
+        line_ok=True,
+        url=_FDIC_RIE,
     ),
     # ---- UBPR ------------------------------------------------------------------
     SourceField(
@@ -467,16 +501,27 @@ _FIELDS: tuple[SourceField, ...] = (
         line_item="column 'Purchase APR median'",
         codes=("Purchase APR median",),
         description=(
-            "Per-product median purchase APR. Present in the 2025-12-31 release workbook; "
-            "stored mostly as a decimal fraction (e.g. 0.2524) but some rows are in percent "
-            "(e.g. 9.99)."
+            "Purchase APR in the column headed 'Purchase APR median', stored as a decimal "
+            "fraction (e.g. 0.2524). Not defined in the CFPB web data dictionary. In the "
+            "2025-12-31 release the neighbouring columns run 'Purchase APR no score', 'poor', "
+            "'good', 'great', 'min', 'median', 'max'. The only value >= 1 in any of these "
+            "columns is 9.99, i.e. the 999 'not offered' sentinel stored as a fraction."
         ),
         verified_url=_TCCP_DATA,
         verification=_U,
         todo=(
-            "The column exists in the release workbook but is not defined in the CFPB web data "
-            "dictionary (which lists only 'Purchase APR' and the balance-tier APRs). Confirm "
-            "with CFPB what the median is taken over (credit tiers? accounts?) and its unit."
+            "TODO 1 (meaning): leading hypothesis is that 'Purchase APR median' is the APR "
+            "offered to one credit-score tier (a 'median' tier), not a statistical median "
+            "across the product's balance tiers. Evidence for: the 999 sentinel appears in this "
+            "column (26 rows) and in the tier columns, but never in 'min' or 'max', so it "
+            "behaves like an entered tier field. Evidence still to reconcile: in the 2025-12-31 "
+            "workbook it sits between 'min' and 'max' (not between tier columns), lies within "
+            "[min, max] in all 599 clean rows, and equals one of the no score/poor/good/great "
+            "APRs in only 166 of them. M4 resolves this against the real workbook and CFPB's "
+            "submission instructions. "
+            "TODO 2 (sentinel): CFPB instructs issuers to enter 999 for credit-tier fields to "
+            "which a product is not offered. 999 is a sentinel, appearing in the release file "
+            "as 9.99, and must be scrubbed to missing, never averaged or medianed."
         ),
         line_item_verified=True,
     ),
