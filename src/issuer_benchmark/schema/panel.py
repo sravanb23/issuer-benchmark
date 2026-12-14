@@ -28,7 +28,6 @@ import pandas as pd
 from issuer_benchmark.schema.fields import (
     FIELDS,
     FilingForm,
-    SizeThreshold,
     Source,
     SourceField,
 )
@@ -124,11 +123,7 @@ def _quarter_end_problems(dates: pd.Series, name: str, months: set[int]) -> list
 
 def _may_be_null(field: SourceField, form: FilingForm) -> bool:
     rule = field.availability_rule
-    if rule is None:
-        return False
-    if isinstance(rule, SizeThreshold):
-        return form in rule.forms
-    return True  # ItemizationThreshold applies on every form
+    return rule is not None and form in rule.forms  # some condition applies on this form
 
 
 def validate_bank_quarters(df: pd.DataFrame) -> None:

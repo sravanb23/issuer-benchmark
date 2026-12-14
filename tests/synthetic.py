@@ -28,22 +28,28 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from issuer_benchmark.schema import FIELDS, FilingForm, ItemizationThreshold, SizeThreshold
+from issuer_benchmark.schema import (
+    FIELDS,
+    AnnualSizeTest,
+    AvailabilityRule,
+    Condition,
+    FilingForm,
+    Operator,
+)
 from issuer_benchmark.schema.panel import BANK_QUARTER_COLUMNS, TCCP_COLUMNS
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 FIXTURE_SEED = 20261214
 
-# Thresholds come from the dictionary. Nothing numeric about them is restated here.
-_OBM_RULE = FIELDS["cr_avg_other_borrowed_money"].availability_rule
-_IC_RULE = FIELDS["cr_interchange_fees"].availability_rule
-assert isinstance(_OBM_RULE, SizeThreshold)
-assert isinstance(_IC_RULE, ItemizationThreshold)
+# Thresholds come from the dictionary's AvailabilityRule objects and are evaluated by
+# one generic routine. Nothing numeric about them, and no field name, is restated here.
+_CONDITIONAL = {i: f.availability_rule for i, f in FIELDS.items() if f.availability_rule}
 _FOREIGN_ONLY = tuple(i for i, f in FIELDS.items() if f.forms == frozenset({FilingForm.FFIEC_031}))
 
 
@@ -117,43 +123,64 @@ def _ytd(flow: np.ndarray, quarters: np.ndarray) -> np.ndarray:
     return out
 
 
-def _size_threshold_reporting(
-    assets: np.ndarray, years: np.ndarray, months: np.ndarray, rule: SizeThreshold
-) -> np.ndarray:
-    """Required-to-report status under a SizeThreshold, per institution per quarter.
+def _compare(c: Condition, values: dict[str, np.ndarray]) -> np.ndarray:
+    """Evaluate one Condition on same-report values. Exact for Fraction shares."""
+    lhs = values[c.subject].astype("float64")
+    if c.absolute:
+        lhs = np.abs(lhs)
+    if c.of_field is None:
+        left, right = lhs, np.float64(c.value)
+    else:
+        share = Fraction(c.value)
+        left = lhs * share.denominator
+        right = share.numerator * values[c.of_field].astype("float64")
+    return left > right if c.operator is Operator.GT else left >= right
 
-    Private to the generator. Institutions not yet reporting begin with the
-    ``effective_from_quarter`` report after a test-month report (previous calendar
-    year) at or above the threshold; reporting institutions stop after
-    ``cease_after_consecutive_quarters_below`` consecutive quarter-ends below it.
-    The instructions say an institution *may* cease; the generator always does.
+
+def _annual(
+    holds: np.ndarray, years: np.ndarray, months: np.ndarray, t: AnnualSizeTest
+) -> np.ndarray:
+    """In-effect status of an AnnualSizeTest given where the condition holds each quarter.
+
+    Starts with the ``effective_from_quarter`` report after the condition held on the
+    previous calendar year's ``test_quarter_month`` report; once in effect, stops after
+    the condition fails on ``cease_after_consecutive_quarters_below`` consecutive
+    quarter-ends. The instructions say an institution *may* cease; the generator does.
     """
-    n, n_t = assets.shape
-    thr = rule.at_least_usd_thousands
-    k = rule.cease_after_consecutive_quarters_below
+    n, n_t = holds.shape
+    k = t.cease_after_consecutive_quarters_below
     quarters = (months - 1) // 3 + 1
     status = np.zeros((n, n_t), dtype=bool)
-    reporting = assets[:, 0] >= thr
-    status[:, 0] = reporting
-    for t in range(1, n_t):
-        if quarters[t] == rule.effective_from_quarter:
-            test_idx = np.flatnonzero((years == years[t] - 1) & (months == rule.test_quarter_month))
-            if test_idx.size:
-                reporting = reporting | (assets[:, test_idx[0]] >= thr)
-        if t >= k:
-            below = (assets[:, t - k : t] < thr).all(axis=1)
-            reporting = reporting & ~below
-        status[:, t] = reporting
+    in_effect = holds[:, 0].copy()
+    status[:, 0] = in_effect
+    for i in range(1, n_t):
+        if quarters[i] == t.effective_from_quarter:
+            test = np.flatnonzero((years == years[i] - 1) & (months == t.test_quarter_month))
+            if test.size:
+                in_effect |= holds[:, test[0]]
+        if i >= k:
+            in_effect &= ~(~holds[:, i - k : i]).all(axis=1)
+        status[:, i] = in_effect
     return status
 
 
-def _itemized(component: np.ndarray, parent: np.ndarray, rule: ItemizationThreshold) -> np.ndarray:
-    """Exact integer comparison of the RI-E itemization test. Private to the generator."""
-    share = rule.greater_than_share_of_parent
-    mag = np.abs(component)
-    return (mag > rule.greater_than_abs_usd_thousands) & (
-        mag * share.denominator > share.numerator * parent
-    )
+def _reported(
+    rule: AvailabilityRule,
+    values: dict[str, np.ndarray],
+    forms: np.ndarray,
+    years: np.ndarray,
+    months: np.ndarray,
+) -> np.ndarray:
+    """Whether a CONDITIONAL field is reported: every condition that applies to the
+    filer's form holds. Generic over conditions; private to the generator."""
+    out = np.ones(values[rule.conditions[0].subject].shape, dtype=bool)
+    for c in rule.conditions:
+        holds = _compare(c, values)
+        if isinstance(c.timing, AnnualSizeTest):
+            holds = _annual(holds, years, months, c.timing)
+        applies = np.isin(forms, [f.value for f in c.forms])[:, None]
+        out &= holds | ~applies
+    return out
 
 
 def generate(
@@ -287,15 +314,7 @@ def generate(
     nim = 100 * (nii_ytd * 4 / qn) / (avg_assets_ytd * earning_share)
     efficiency = 100 * nie_ytd / (nii_ytd + nonint_inc_ytd)
 
-    # ---- missingness, from the dictionary's rules --------------------------------------
     r_assets = np.round(assets)
-    obm_required = np.where(
-        is_031[:, None],
-        True,
-        _size_threshold_reporting(r_assets, years, months, _OBM_RULE),
-    )
-    assert FilingForm.FFIEC_041 in _OBM_RULE.forms
-    ic_itemized = _itemized(ic_ytd, ri5l_ytd, _IC_RULE)
 
     # ---- assemble the bank-quarter panel (emitted quarters only) -----------------------
     keep = slice(burn, n_t)
@@ -317,7 +336,7 @@ def generate(
         "cr_avg_time_deposits_gt_250k": np.round(avg_time_gt),
         "cr_avg_ib_deposits_foreign": np.round(avg_ib_foreign),
         "cr_avg_fed_funds_purchased_repos": np.round(avg_ff),
-        "cr_avg_other_borrowed_money": np.where(obm_required, np.round(avg_obm), np.nan),
+        "cr_avg_other_borrowed_money": np.round(avg_obm),
         "cr_interest_income_card_loans": card_int_ytd,
         "cr_total_interest_expense": int_exp_ytd,
         "cr_net_interest_income": nii_ytd,
@@ -330,10 +349,18 @@ def generate(
         "cr_fte_employees": np.maximum(1, np.round(assets / u(4_000, 9_000)[:, None])),
         "cr_card_chargeoffs": co_ytd,
         "cr_card_recoveries": rec_ytd,
-        "cr_interchange_fees": np.where(ic_itemized, ic_ytd, np.nan),
+        "cr_interchange_fees": ic_ytd,
         "ubpr_net_interest_margin": np.round(nim, 2),
         "ubpr_efficiency_ratio": np.round(efficiency, 2),
     }
+    # ---- missingness, from the dictionary's rules (evaluated on true values) -----------
+    true_values = dict(cols)
+    reported = {
+        ident: _reported(rule, true_values, form, years, months)
+        for ident, rule in _CONDITIONAL.items()
+    }
+    for ident, mask in reported.items():
+        cols[ident] = np.where(mask, cols[ident], np.nan)
     for ident in _FOREIGN_ONLY:  # structurally absent on the FFIEC 041
         cols[ident] = np.where(is_031[:, None], cols[ident], np.nan)
 
@@ -364,8 +391,7 @@ def generate(
             "true_interchange_ytd": ic_ytd[:, keep].reshape(-1).astype("int64"),
             "true_other_5l_components_ytd": other_5l_ytd[:, keep].reshape(-1).astype("int64"),
             "true_avg_other_borrowed_money": np.round(avg_obm[:, keep]).reshape(-1).astype("int64"),
-            "interchange_itemized": ic_itemized[:, keep].reshape(-1),
-            "obm_required": obm_required[:, keep].reshape(-1),
+            **{f"reported__{ident}": mask[:, keep].reshape(-1) for ident, mask in reported.items()},
         }
     )
     history = pd.DataFrame(
