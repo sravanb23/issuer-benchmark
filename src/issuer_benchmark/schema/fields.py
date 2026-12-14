@@ -245,6 +245,13 @@ class SourceField:
     # missing there (a true zero for the institution, e.g. no foreign offices), which is
     # different from CONDITIONAL. Empty for non-Call Report sources.
     forms: frozenset[FilingForm] = frozenset()
+    # Zero-versus-null is a per-field property. True: on a form the field does not exist on,
+    # its value is a true zero (e.g. no foreign offices on the FFIEC 041), so computations
+    # use 0. False: absence is missing data and propagates null.
+    zero_where_not_on_form: bool = False
+    # Stored values that mean "no value" (e.g. the TCCP 999 'not offered' sentinel). They
+    # are scrubbed to missing before any computation and never averaged.
+    missing_sentinels: tuple[float, ...] = ()
 
     @property
     def is_conditional(self) -> bool:
@@ -265,6 +272,8 @@ class SourceField:
                 raise ValueError(f"{self.identifier}: Call Report fields must declare forms")
         elif self.forms:
             raise ValueError(f"{self.identifier}: only Call Report fields carry forms")
+        if self.zero_where_not_on_form and self.forms == _BOTH_FORMS:
+            raise ValueError(f"{self.identifier}: zero_where_not_on_form needs a form subset")
         if not _SNAKE.match(self.identifier):
             raise ValueError(f"SourceField identifier must be snake_case: {self.identifier!r}")
         if not isinstance(self.source, Source):
@@ -335,6 +344,7 @@ def _cr(
     url: str = _MDRM,
     rule: AvailabilityRule | None = None,
     forms: frozenset[FilingForm] = _BOTH_FORMS,
+    zero_off_form: bool = False,
 ) -> SourceField:
     if not line_ok:
         todo = f"{todo} {_LINE_TODO}".strip()
@@ -351,6 +361,7 @@ def _cr(
         todo=todo,
         availability_rule=rule,
         forms=forms,
+        zero_where_not_on_form=zero_off_form,
     )
 
 
@@ -403,6 +414,7 @@ _FIELDS: tuple[SourceField, ...] = (
         "Total deposits in foreign offices, Edge and Agreement subsidiaries, and IBFs "
         "(MDRM RCFN2200). Reported on FFIEC 031 only; absent (treat as 0) for 041 filers.",
         forms=_ONLY_031,
+        zero_off_form=True,
     ),
     _cr(
         "cr_allowance_loans_leases",
@@ -513,6 +525,7 @@ _FIELDS: tuple[SourceField, ...] = (
         line_ok=True,
         url=_FDIC_RCK,
         forms=_ONLY_031,
+        zero_off_form=True,
     ),
     _cr(
         "cr_avg_fed_funds_purchased_repos",
@@ -783,6 +796,8 @@ _FIELDS: tuple[SourceField, ...] = (
             "as 9.99, and must be scrubbed to missing, never averaged or medianed."
         ),
         line_item_verified=True,
+        # 999 as entered; 9.99 as it appears in the 2025-12-31 release (stored as a fraction).
+        missing_sentinels=(9.99, 999.0),
     ),
     SourceField(
         identifier="tccp_periodic_fee_type",

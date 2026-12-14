@@ -157,6 +157,12 @@ _INTERCHANGE_RULE = (
     "consolidated YTD flow divided by a domestic-offices average balance."
 )
 
+_SURVEY_GROUPING = (
+    "Survey formula: evaluated over the issuer's product rows (tccp_product_name) and "
+    "aggregated per (tccp_institution_name, tccp_report_date); median() and mean() ignore "
+    "products whose value is missing or a declared sentinel."
+)
+
 _METRICS: tuple[Metric, ...] = (
     # ---------------------------------------------------------------- SCALE_MIX
     Metric(
@@ -489,10 +495,7 @@ _METRICS: tuple[Metric, ...] = (
         key="median_purchase_apr",
         label="Median purchase APR (%)",
         family=Family.PRICING,
-        formula=(
-            "100 * median(tccp_purchase_apr_median) over the issuer's products, grouped by "
-            "(tccp_institution_name, tccp_report_date)"
-        ),
+        formula="100 * median(tccp_purchase_apr_median)",
         source_fields=(
             "tccp_purchase_apr_median",
             "tccp_institution_name",
@@ -505,6 +508,7 @@ _METRICS: tuple[Metric, ...] = (
         disclosure=Disclosure.SURVEY_OPTIONAL,
         higher_is_better=None,
         notes=(
+            f"{_SURVEY_GROUPING} "
             "Median across the issuer's surveyed products of each product's 'Purchase APR "
             "median' value. What that CFPB column measures is UNVERIFIED (leading hypothesis: "
             "the APR offered to a median credit-score tier, not a statistical median); see the "
@@ -521,11 +525,7 @@ _METRICS: tuple[Metric, ...] = (
         key="annual_fee_prevalence",
         label="Share of products with an annual fee",
         family=Family.PRICING,
-        formula=(
-            "count(products where tccp_periodic_fee_type includes 'Annual') / count(products), "
-            "products identified by tccp_product_name, grouped by "
-            "(tccp_institution_name, tccp_report_date)"
-        ),
+        formula="mean(contains(tccp_periodic_fee_type, 'Annual'))",
         source_fields=(
             "tccp_periodic_fee_type",
             "tccp_annual_fee",
@@ -539,9 +539,12 @@ _METRICS: tuple[Metric, ...] = (
         disclosure=Disclosure.SURVEY_OPTIONAL,
         higher_is_better=None,
         notes=(
+            f"{_SURVEY_GROUPING} "
             "TCCP has no yes/no annual-fee flag. A product carries an annual fee when "
             "'Periodic Fee Type' includes 'Annual'; a populated 'Annual Fee' amount is the "
-            "cross-check. Direction is not meaningful. Coverage as for median_purchase_apr."
+            "cross-check. contains() of a blank 'Periodic Fee Type' is false: in TCCP a blank "
+            "means no periodic fee is charged (assumption, to be confirmed in M4 against the "
+            "real workbook). Direction is not meaningful. Coverage as for median_purchase_apr."
         ),
     ),
 )
