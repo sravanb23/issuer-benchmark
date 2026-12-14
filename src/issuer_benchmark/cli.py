@@ -85,6 +85,22 @@ def render_metrics_markdown() -> str:
             f"| `{f.identifier}` | {f.source.name} | {_cell(f.schedule)} | {_cell(f.line_item)} "
             f"| {', '.join(f'`{c}`' for c in f.codes)} | {ident} | {line} |"
         )
+    conditional = [f for f in FIELDS.values() if f.is_conditional]
+    out += [
+        "",
+        "## Conditional availability",
+        "",
+        "These fields are reported only when the condition holds. A missing value means "
+        "'not reported', never zero. Any metric using one evaluates to null when it is "
+        "unavailable, never to a partial computation.",
+        "",
+    ]
+    for f in conditional:
+        users = [m.key for m in METRICS.values() if f.identifier in m.source_fields]
+        out.append(
+            f"- `{f.identifier}` (used by {', '.join(f'`{u}`' for u in users)}): "
+            f"{_cell(f.availability_condition)}"
+        )
     todos = [f for f in FIELDS.values() if f.todo]
     out += ["", "## Open verification TODOs", ""]
     for f in todos:

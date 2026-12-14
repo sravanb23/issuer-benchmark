@@ -67,6 +67,16 @@ class Disclosure(Enum):
     ALWAYS_REPORTED = "reported by every filer of the source"
     THRESHOLD_GATED = "reported only when a size threshold is met; blank is not zero"
     SURVEY_OPTIONAL = "present only for issuers included in the survey release"
+    CONDITIONAL = (
+        "a required input is reported only when its availability condition holds; if it is "
+        "unavailable the metric evaluates to null, never to a partial computation"
+    )
+
+
+# Every metric that uses a CONDITIONAL source field must say, in its notes, that it
+# evaluates to null when that field is unavailable. Tests enforce the phrase so the rule
+# cannot be lost between the dictionary and the compute layer.
+_NULL_PHRASE = "evaluates to null"
 
 
 @dataclass(frozen=True)
@@ -134,6 +144,8 @@ _INTERCHANGE_RULE = (
     "value and the disclosed amount is reported with a minus sign. The M3 disclosure layer "
     "must therefore not assume a disclosed interchange figure is positive, and must apply "
     "the threshold to abs(F555). "
+    f"Availability handling: when cr_interchange_fees is not disclosed, interchange_yield "
+    f"{_NULL_PHRASE}; it is never computed with F555 treated as zero. "
     "Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC "
     "031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/"
     "call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 "
@@ -439,16 +451,21 @@ _METRICS: tuple[Metric, ...] = (
         source=_CR,
         unit=Unit.RATIO,
         periodicity=_ANN,
-        disclosure=_ALWAYS,
+        disclosure=Disclosure.CONDITIONAL,
         higher_is_better=False,
         notes=(
             "Average interest-bearing liabilities = the RC-K quarterly averages of interest-"
             "bearing deposits and borrowings. RC-K has no average for subordinated notes or "
             "trading liabilities, whose interest is nonetheless in total interest expense, so "
             "the ratio is slightly overstated for issuers with material sub debt. "
-            "cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. On the FFIEC 041, the "
-            "other-borrowed-money average is completed only by banks with $100 million or more "
-            "in total assets. HK16/HK17 begin 2017-03-31."
+            "cr_avg_ib_deposits_foreign is structurally 0 for FFIEC 041 filers (no foreign "
+            "offices); that is a true zero, not a missing value. HK16/HK17 begin 2017-03-31. "
+            "Availability (CONDITIONAL): cr_avg_other_borrowed_money is completed on the "
+            "FFIEC 041 only by institutions with $100 million or more in total assets. Where a "
+            "required denominator component is unavailable because the institution falls "
+            f"below a reporting threshold, cost_of_funds {_NULL_PHRASE}. It is never computed "
+            "over a partial denominator: silently dropping a term shrinks the denominator, "
+            "inflates the ratio, and produces a number that looks fine."
         ),
     ),
     Metric(

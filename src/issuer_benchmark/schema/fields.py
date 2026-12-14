@@ -59,8 +59,20 @@ class SourceField:
     verification: Verification
     line_item_verified: bool
     todo: str = ""
+    # Empty: the field is reported by every filer of its source (structural absences,
+    # e.g. a foreign-office item on the FFIEC 041, are documented in the description).
+    # Non-empty: the field is CONDITIONAL. It is reported only when this condition holds,
+    # so a missing value means "not reported", never zero. Any metric using it must
+    # evaluate to null when the condition is unmet, never over a partial formula.
+    availability_condition: str = ""
+
+    @property
+    def is_conditional(self) -> bool:
+        return bool(self.availability_condition.strip())
 
     def __post_init__(self) -> None:
+        if not isinstance(self.availability_condition, str):
+            raise TypeError(f"{self.identifier}: availability_condition must be a str")
         if not _SNAKE.match(self.identifier):
             raise ValueError(f"SourceField identifier must be snake_case: {self.identifier!r}")
         if not isinstance(self.source, Source):
@@ -129,6 +141,7 @@ def _cr(
     verification: Verification = _V,
     todo: str = "",
     url: str = _MDRM,
+    condition: str = "",
 ) -> SourceField:
     if not line_ok:
         todo = f"{todo} {_LINE_TODO}".strip()
@@ -143,6 +156,7 @@ def _cr(
         verification=verification,
         line_item_verified=line_ok,
         todo=todo,
+        availability_condition=condition,
     )
 
 
@@ -316,6 +330,10 @@ _FIELDS: tuple[SourceField, ...] = (
         "total assets.",
         line_ok=True,
         url=_FDIC_RCK,
+        condition=(
+            "FFIEC 041: completed only by institutions with $100 million or more in total "
+            "assets (RC-K instructions, note to 041 item 13). FFIEC 031: always completed."
+        ),
     ),
     # ---- Schedule RI: income statement (calendar year-to-date flows) -----------
     _cr(
@@ -421,6 +439,10 @@ _FIELDS: tuple[SourceField, ...] = (
         "interchange as well as credit card interchange.",
         line_ok=True,
         url=_FDIC_RIE,
+        condition=(
+            "Itemized in RI-E item 1.f only when abs(amount) is greater than $100,000 AND "
+            "exceeds 7 percent of Schedule RI item 5.l (RI-E item 1 instructions)."
+        ),
     ),
     # ---- UBPR ------------------------------------------------------------------
     SourceField(

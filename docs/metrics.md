@@ -134,7 +134,7 @@ Numerator includes interest, fees and similar charges on card loans. Both numera
 - Disclosure: THRESHOLD_GATED
 - Higher is better: True
 
-Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, RIAD F555) only when the amount BOTH (1) is greater than $100,000 AND (2) exceeds 7 percent of Schedule RI item 5.l. If either condition fails the bank need not report F555, so a blank F555 means 'not disclosed' and must never be read as zero. Net losses: where a component is a net loss, the threshold is tested on its absolute value and the disclosed amount is reported with a minus sign. The M3 disclosure layer must therefore not assume a disclosed interchange figure is positive, and must apply the threshold to abs(F555). Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC 031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 carries a superseded 1-percent-of-revenue threshold, which must not be used. The gating logic is implemented in M3, which must read this rule from here rather than restating it. Scope: F555 covers bank card (debit) as well as credit card interchange, and is a consolidated YTD flow divided by a domestic-offices average balance.
+Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, RIAD F555) only when the amount BOTH (1) is greater than $100,000 AND (2) exceeds 7 percent of Schedule RI item 5.l. If either condition fails the bank need not report F555, so a blank F555 means 'not disclosed' and must never be read as zero. Net losses: where a component is a net loss, the threshold is tested on its absolute value and the disclosed amount is reported with a minus sign. The M3 disclosure layer must therefore not assume a disclosed interchange figure is positive, and must apply the threshold to abs(F555). Availability handling: when cr_interchange_fees is not disclosed, interchange_yield evaluates to null; it is never computed with F555 treated as zero. Verified against the FFIEC Call Report instructions for Schedule RI-E, item 1 (FFIEC 031/041, revision 6-18, as hosted by the FDIC at https://www.fdic.gov/resources/bankers/call-reports/crinst-031-041/2024/031-041-324-ri-e.pdf). The MDRM description of B497 carries a superseded 1-percent-of-revenue threshold, which must not be used. The gating logic is implemented in M3, which must read this rule from here rather than restating it. Scope: F555 covers bank card (debit) as well as credit card interchange, and is a consolidated YTD flow divided by a domestic-offices average balance.
 
 ### `noninterest_income_to_avg_assets`
 
@@ -305,10 +305,10 @@ USD thousands of total assets per full-time-equivalent employee at period end. T
 - Source: CALL_REPORT
 - Unit: RATIO
 - Periodicity: FLOW_ANNUALIZED
-- Disclosure: ALWAYS_REPORTED
+- Disclosure: CONDITIONAL
 - Higher is better: False
 
-Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. On the FFIEC 041, the other-borrowed-money average is completed only by banks with $100 million or more in total assets. HK16/HK17 begin 2017-03-31.
+Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is structurally 0 for FFIEC 041 filers (no foreign offices); that is a true zero, not a missing value. HK16/HK17 begin 2017-03-31. Availability (CONDITIONAL): cr_avg_other_borrowed_money is completed on the FFIEC 041 only by institutions with $100 million or more in total assets. Where a required denominator component is unavailable because the institution falls below a reporting threshold, cost_of_funds evaluates to null. It is never computed over a partial denominator: silently dropping a term shrinks the denominator, inflates the ratio, and produces a number that looks fine.
 
 ### `return_on_assets`
 
@@ -399,6 +399,13 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 | `tccp_purchase_apr_median` | TCCP | TCCP survey data, sheet 'TCCP Survey' | column 'Purchase APR median' | `Purchase APR median` | **UNVERIFIED** | verified |
 | `tccp_periodic_fee_type` | TCCP | TCCP survey data, sheet 'TCCP Survey' | column 'Periodic Fee Type' | `Periodic Fee Type` | verified | verified |
 | `tccp_annual_fee` | TCCP | TCCP survey data, sheet 'TCCP Survey' | column 'Annual Fee' | `Annual Fee` | verified | verified |
+
+## Conditional availability
+
+These fields are reported only when the condition holds. A missing value means 'not reported', never zero. Any metric using one evaluates to null when it is unavailable, never to a partial computation.
+
+- `cr_avg_other_borrowed_money` (used by `cost_of_funds`): FFIEC 041: completed only by institutions with $100 million or more in total assets (RC-K instructions, note to 041 item 13). FFIEC 031: always completed.
+- `cr_interchange_fees` (used by `interchange_yield`): Itemized in RI-E item 1.f only when abs(amount) is greater than $100,000 AND exceeds 7 percent of Schedule RI item 5.l (RI-E item 1 instructions).
 
 ## Open verification TODOs
 
