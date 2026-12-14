@@ -28,7 +28,11 @@ from issuer_benchmark.schema.keys import (
     parse_rssd,
 )
 from issuer_benchmark.schema.panel import validate_bank_quarters, validate_tccp_products
-from issuer_benchmark.sources import assemble_bank_quarters, load_quarter
+from issuer_benchmark.sources import (
+    assemble_bank_quarters,
+    check_consolidation,
+    load_quarter,
+)
 from issuer_benchmark.sources.base import (
     Cache,
     CacheMissError,
@@ -60,6 +64,7 @@ DATE = pd.Timestamp("2025-12-31")
 
 SYNCHRONY, AMEX, CAPONE, JPM, CITI = 1216022, 1394676, 112837, 852218, 476810
 MECHANICS, TERRABANK, FINEMARK, FIRST_HORIZON = 936462, 238737, 3547131, 485559
+GRAND_SAVINGS = 732178
 
 # Acceptance 5. Published by the FDIC (BankFind Suite financials API, REPDTE 20251231,
 # fields ASSET and LNCRCD, USD thousands, retrieved 2026-12-14): FDIC's own publication of
@@ -312,10 +317,10 @@ def test_lookup_outcomes_on_real_relationships(lookup: pd.DataFrame) -> None:
     assert lk.at[SYNCHRONY, "hc_rssd_id"] == 4504654  # Synchrony Financial
     assert lk.at[CAPONE, "hc_rssd_id"] == 2277860  # Capital One Financial Corp
     # Mechanics Bancorp is controlled jointly by two Y-9C filers (investment vehicles);
-    # the bank is assigned the filer on every controlling path, not either vehicle.
+    # the bank is assigned its nearest filer, not either vehicle.
     assert lk.at[MECHANICS, "hc_rssd_id"] == 3843507 and lk.at[MECHANICS, "hc_top_tier_filers"] == 2
     assert lk.at[TERRABANK, "hc_match"] == HcMatch.NO_CONTROLLING_PARENT.name
-    assert lk.at[FINEMARK, "hc_match"] == HcMatch.PARENT_FILES_NO_Y9C.name
+    assert lk.at[GRAND_SAVINGS, "hc_match"] == HcMatch.PARENT_FILES_NO_Y9C.name
     assert (lk.index != lk["hc_rssd_id"]).all()  # a bank is never its own holding company
 
 
@@ -337,6 +342,18 @@ def test_no_bank_gains_a_holding_company_figure_it_did_not_earn(
         attach_holding_company(bank, forged, hcs)
 
 
+def test_a_holding_company_too_small_to_consolidate_its_bank_is_rejected(
+    bank: pd.DataFrame, lookup: pd.DataFrame
+) -> None:
+    hcs = parse_y9c(Y9C).frame.drop(columns="report_date")
+    joined = attach_holding_company(bank, lookup, hcs)
+    check_consolidation(joined, bank)  # the real sample is consistent
+    shrunk = hcs.copy()
+    shrunk.loc[shrunk["rssd_id"] == 4504654, "total_assets"] = 2_000_000  # Synchrony Fin.
+    with pytest.raises(ValueError, match="too small to consolidate"):
+        check_consolidation(attach_holding_company(bank, lookup, shrunk), bank)
+
+
 def _rel(parent: int, child: int, start: int, end: int = 99991231) -> dict[str, object]:
     return {
         "ID_RSSD_PARENT": parent,
@@ -354,13 +371,15 @@ def test_lookup_uses_only_relationships_in_force_on_the_date() -> None:
     assert early.at[0, "hc_rssd_id"] == 10 and late.at[0, "hc_rssd_id"] == 20
 
 
-def test_mid_tier_filer_resolves_to_its_top_tier_parent() -> None:
+def test_a_bank_is_assigned_its_nearest_filer_not_a_higher_tier_one() -> None:
+    """A higher-tier filer need not consolidate the bank (Lauritzen Corporation's Y-9C is
+    smaller than First National of Nebraska's), so the nearest filer is used."""
     rel = pd.DataFrame([_rel(10, 1, 20200101), _rel(30, 10, 20200101)])
     lk = holding_company_lookup([1], rel, {10, 30}, DATE)
-    assert lk.at[0, "hc_rssd_id"] == 30 and lk.at[0, "hc_chain_y9c_filers"] == 2
+    assert lk.at[0, "hc_rssd_id"] == 10 and lk.at[0, "hc_chain_y9c_filers"] == 2
 
 
-def test_joint_control_without_a_common_filer_refuses_to_choose() -> None:
+def test_two_equally_near_filers_refuse_to_choose() -> None:
     rel = pd.DataFrame([_rel(10, 1, 20200101), _rel(20, 1, 20200101)])
     with pytest.raises(ValueError, match="refusing to choose"):
         holding_company_lookup([1], rel, {10, 20}, DATE)

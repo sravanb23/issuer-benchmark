@@ -14,9 +14,12 @@ Report dates
 
 Holding-company lookup
     ``holding_company_lookup`` walks each bank's *controlling* parents (NIC ``CTRL_IND``
-    = 1) that are in force on the report date and assigns the highest-tier FR Y-9C filer
-    in that chain, i.e. the most consolidated U.S. holding company that files the Y-9C
-    (under joint control, the highest filer common to every controlling path).
+    = 1) that are in force on the report date and assigns the NEAREST FR Y-9C filer in
+    that chain: the lowest-tier holding company that files the Y-9C, which necessarily
+    consolidates the bank. A higher-tier filer need not: at 2025-12-31 Lauritzen
+    Corporation files a Y-9C showing $2.1 billion of total assets while the filer it
+    controls, First National of Nebraska, shows $34.9 billion, so assigning the top tier
+    would give First National Bank of Omaha holding-company figures that exclude it.
     Every bank gets exactly one outcome (``HcMatch``); nothing is silently dropped.
 """
 
@@ -158,11 +161,11 @@ def holding_company_lookup(
     above the bank; >1 means a mid-tier filer under a top-tier one) and
     ``hc_top_tier_filers`` (>1 means joint control).
 
-    The assigned holding company is the highest-tier Y-9C filer reachable through
-    controlling parents in force on ``as_of``. Under joint control (several unrelated
-    top-tier filers, e.g. two investment vehicles that each control one operating holding
-    company) it is the highest filer that lies on every controlling path; if no filer
-    does, the lookup raises rather than choosing one.
+    The assigned holding company is the nearest Y-9C filer reachable through controlling
+    parents in force on ``as_of`` (fewest ownership steps from the bank). This also
+    settles joint control, e.g. Mechanics Bank: its parent Mechanics Bancorp files the
+    Y-9C and is itself controlled by two investment vehicles that each file one. If two
+    different filers are equally near, the lookup raises rather than choosing one.
     """
     as_of = parse_report_date(as_of)
     edges = _active_controlling(relationships, as_of)
@@ -191,23 +194,15 @@ def holding_company_lookup(
         elif not in_chain:
             rows.append((bank, pd.NA, HcMatch.PARENT_FILES_NO_Y9C.name, 0, 0))
         else:
-            # Highest tier = a filer none of whose own ancestors is a filer.
-            tops = sorted({a for a in in_chain if not _has_filer_ancestor(a, parents, filers)})
-            if len(tops) == 1:
-                rows.append((bank, tops[0], HcMatch.MATCHED.name, len(in_chain), 1))
-                continue
-            # Joint control: several unrelated top-tier filers (e.g. two investment
-            # vehicles each holding a minority stake in one operating holding company).
-            # Use the highest filer that every one of them controls, i.e. the filer on
-            # every controlling path. If there is none, refuse to choose.
-            common = [c for c in in_chain if set(tops) <= _ancestors(c, parents)]
-            if not common:
+            tops = {a for a in in_chain if not _has_filer_ancestor(a, parents, filers)}
+            nearest_depth = min(depth[a] for a in in_chain)
+            nearest = sorted(a for a in in_chain if depth[a] == nearest_depth)
+            if len(nearest) != 1:
                 raise ValueError(
-                    f"bank {bank}: controlled by {len(tops)} unrelated Y-9C filers {tops} "
-                    f"with no common filer below them on {as_of.date()}; refusing to choose"
+                    f"bank {bank}: {len(nearest)} different Y-9C filers {nearest} are equally "
+                    f"near on {as_of.date()}; refusing to choose one"
                 )
-            best = max(common, key=lambda c: (depth[c], c))
-            rows.append((bank, best, HcMatch.MATCHED.name, len(in_chain), len(tops)))
+            rows.append((bank, nearest[0], HcMatch.MATCHED.name, len(in_chain), len(tops)))
     out = pd.DataFrame(
         rows,
         columns=["rssd_id", "hc_rssd_id", "hc_match", "hc_chain_y9c_filers", "hc_top_tier_filers"],
@@ -219,17 +214,6 @@ def holding_company_lookup(
     if out["rssd_id"].duplicated().any():
         raise ValueError("duplicate bank RSSD IDs passed to holding_company_lookup")
     return out
-
-
-def _ancestors(node: int, parents: dict[int, list[int]]) -> set[int]:
-    seen: set[int] = set()
-    stack = list(parents.get(node, []))
-    while stack:
-        a = stack.pop()
-        if a not in seen:
-            seen.add(a)
-            stack.extend(parents.get(a, []))
-    return seen
 
 
 def _has_filer_ancestor(node: int, parents: dict[int, list[int]], filers: set[int]) -> bool:

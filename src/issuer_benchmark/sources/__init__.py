@@ -29,7 +29,13 @@ from issuer_benchmark.schema.panel import (
 from issuer_benchmark.sources import call_report, tccp, ubpr, y9c
 from issuer_benchmark.sources.base import Cache, RefreshPolicy, RunManifest
 
-__all__ = ["QuarterLoad", "assemble_bank_quarters", "load_quarter"]
+__all__ = [
+    "CONSOLIDATION_TOLERANCE",
+    "QuarterLoad",
+    "assemble_bank_quarters",
+    "check_consolidation",
+    "load_quarter",
+]
 
 
 def assemble_bank_quarters(cr: call_report.CallReportLoad, ub: ubpr.UbprLoad) -> pd.DataFrame:
@@ -84,4 +90,23 @@ def load_quarter(report_date: object, cache: Cache, policy: RefreshPolicy) -> Qu
     rel = y9c.parse_relationships(rv.path)
     lookup = holding_company_lookup(bank["rssd_id"], rel, set(hc.frame["rssd_id"]), date)
     joined = attach_holding_company(bank, lookup, hc.frame.drop(columns="report_date"))
+    check_consolidation(joined, bank)
     return QuarterLoad(date, bank, tc.frame, joined, cr, ub, tc, hc, manifest)
+
+
+# A holding company's consolidated total assets can sit slightly below its bank's after
+# intercompany eliminations (at 2025-12-31, nine matched holding companies are smaller by at
+# most 0.4%). One far smaller cannot be consolidating the bank, so its figures were not
+# earned by the bank.
+CONSOLIDATION_TOLERANCE = 0.95
+
+
+def check_consolidation(joined: pd.DataFrame, bank: pd.DataFrame) -> None:
+    """Raise if a matched holding company is too small to consolidate its bank."""
+    m = joined.merge(bank[["rssd_id", "cr_total_assets"]], on="rssd_id")
+    m = m[m["hc_rssd_id"].notna()]
+    hc_assets = m["hc_total_assets"].astype("float64")
+    too_small = hc_assets < CONSOLIDATION_TOLERANCE * m["cr_total_assets"].astype("float64")
+    if too_small.any():
+        pairs = list(zip(m.loc[too_small, "rssd_id"], m.loc[too_small, "hc_rssd_id"], strict=True))
+        raise ValueError(f"holding companies too small to consolidate their bank: {pairs[:10]}")

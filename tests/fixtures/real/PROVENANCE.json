@@ -36,7 +36,15 @@
       "sha256": "e475b2db197e41391b880b28687f54262eca7fc69b9d181c62f303db1bd1c4d7",
       "size": 4786287
     },
-    "y9c": {}
+    "y9c": {
+      "source": "y9c",
+      "report_date": "2025-12-31",
+      "retrieved_at": "2026-12-14T23:41:07+00:00",
+      "origin": "manual:https://www.ffiec.gov/npw/FinancialReport/DataDownload (FR Y-9C 2025-12-31, downloaded in a browser by the user)",
+      "filename": "BHCF20251231.ZIP",
+      "sha256": "a2a17d8cd659d68c1df2893b2a52a9c77284b07018699e4d7dfd4e0bb662cc9f",
+      "size": 1474222
+    }
   },
   "sample_banks": {
     "112837": "Capital One NA: largest card book; has foreign offices",
@@ -74,5 +82,5 @@
     565,
     566
   ],
-  "y9c_file": "BHCF20260630.ZIP"
+  "y9c_file": "BHCF20251231.ZIP"
 }
