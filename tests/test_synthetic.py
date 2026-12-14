@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from fractions import Fraction
+import dataclasses
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from issuer_benchmark.metrics.disclosure import condition_holds, rule_status
 from issuer_benchmark.schema import (
     FIELDS,
     AnnualSizeTest,
     Condition,
     FilingForm,
-    Operator,
     SameReport,
     ThresholdUnit,
 )
@@ -49,19 +49,11 @@ IC_ABS = next(c for c in IC_RULE.conditions if c.unit is ThresholdUnit.USD_THOUS
 IC_SHARE = next(c for c in IC_RULE.conditions if c.unit is ThresholdUnit.SHARE_OF_FIELD)
 
 
-def _holds(c: Condition, values: dict[str, np.ndarray]) -> np.ndarray:
-    """Test-side evaluator of one same-report Condition, written independently of the
-    generator from the Condition's fields alone."""
-    lhs = values[c.subject].astype("float64")
-    lhs = np.abs(lhs) if c.absolute else lhs
-    if c.of_field is None:
-        rhs = np.full_like(lhs, float(c.value))
-        lhs_scaled = lhs
-    else:
-        share = Fraction(c.value)
-        lhs_scaled = lhs * share.denominator
-        rhs = share.numerator * values[c.of_field].astype("float64")
-    return lhs_scaled > rhs if c.operator is Operator.GT else lhs_scaled >= rhs
+def _holds(c: Condition, frame: pd.DataFrame) -> np.ndarray:
+    """Evaluate a condition with the public evaluator; inputs here are complete."""
+    out = condition_holds(c, frame)
+    assert out.notna().all()
+    return out.to_numpy(dtype=bool)
 
 
 @pytest.fixture(scope="module")
@@ -138,12 +130,9 @@ def test_same_seed_is_byte_identical_and_different_seeds_differ() -> None:
 def _itemization_expected(j: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Independent re-derivation of the RI-E conditions from ground truth + dictionary."""
     assert all(c.timing == SameReport() for c in IC_RULE.conditions)
-    values = {
-        IC: j["true_interchange_ytd"].to_numpy(),
-        **{c.of_field: _f(j[c.of_field]) for c in IC_RULE.conditions if c.of_field},
-    }
-    passes_abs, passes_share = _holds(IC_ABS, values), _holds(IC_SHARE, values)
-    every = np.logical_and.reduce([_holds(c, values) for c in IC_RULE.conditions])
+    truth_frame = j.assign(**{IC: j["true_interchange_ytd"]})  # evaluate on true values
+    passes_abs, passes_share = _holds(IC_ABS, truth_frame), _holds(IC_SHARE, truth_frame)
+    every = np.logical_and.reduce([_holds(c, truth_frame) for c in IC_RULE.conditions])
     return passes_abs, passes_share, every
 
 
@@ -242,26 +231,12 @@ def test_committed_fixture_loads_and_validates() -> None:
 
 # 9 -------------------------------------------------------------------------------
 def _required_by_size_rule(history: pd.DataFrame) -> pd.Series:
-    """Independent, per-institution re-derivation of the AnnualSizeTest status from the
-    full history, using only the Condition's fields."""
-    timing = OBM_COND.timing
-    assert isinstance(timing, AnnualSizeTest)
-    k = timing.cease_after_consecutive_quarters_below
-    out = {}
-    for rssd, g in history.sort_values("report_date").groupby("rssd_id"):
-        holds = _holds(OBM_COND, {OBM_COND.subject: g[OBM_COND.subject].to_numpy()})
-        d = pd.DatetimeIndex(g["report_date"])
-        form = FilingForm(g["filing_form"].iloc[0])
-        in_effect = bool(holds[0])
-        for t in range(len(holds)):
-            if t and d[t].quarter == timing.effective_from_quarter:
-                test = (d.year == d[t].year - 1) & (d.month == timing.test_quarter_month)
-                if test.any() and holds[np.flatnonzero(test)[0]]:
-                    in_effect = True
-            if t >= k and not holds[t - k : t].any():
-                in_effect = False
-            out[(rssd, d[t])] = in_effect or form not in OBM_COND.forms
-    return pd.Series(out)
+    """Reporting status over the full history (burn-in included) from the public
+    evaluator. Undetermined is treated as required, the generator's documented policy.
+    The evaluator's own semantics are tested against the FFIEC examples in
+    test_disclosure.py; this test checks the generator emits what it decides."""
+    status = rule_status(OBM_RULE, history).to_numpy(dtype=bool, na_value=True)
+    return pd.Series(status, index=pd.MultiIndex.from_frame(history[["rssd_id", "report_date"]]))
 
 
 def test_other_borrowed_money_follows_the_size_threshold_rule(
@@ -284,7 +259,8 @@ def test_current_quarter_assets_are_not_the_rule(bank: pd.DataFrame) -> None:
     """The naive rule (null iff a 041 filer's current assets < $100M) must disagree with
     the panel somewhere, so M3 cannot pass its tests by testing current-quarter assets."""
     is_041 = bank["filing_form"] == FilingForm.FFIEC_041.value
-    naive_null = is_041 & ~_holds(OBM_COND, {OBM_COND.subject: _f(bank[OBM_COND.subject])})
+    naive = dataclasses.replace(OBM_COND, timing=SameReport())  # current-quarter test
+    naive_null = is_041 & ~_holds(naive, bank)
     assert (naive_null != bank[OBM].isna()).any()
 
 

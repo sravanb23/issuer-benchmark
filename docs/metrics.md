@@ -330,7 +330,7 @@ Net income attributable to the bank (RI 14), annualized, over RC-K avg assets.
 
 **Median purchase APR (%)**
 
-- Formula: `100 * median(tccp_purchase_apr_median) over the issuer's products, grouped by (tccp_institution_name, tccp_report_date)`
+- Formula: `100 * median(tccp_purchase_apr_median)`
 - Source fields: `tccp_purchase_apr_median`, `tccp_institution_name`, `tccp_product_name`, `tccp_report_date`
 - Source: TCCP
 - Unit: PERCENT
@@ -338,13 +338,13 @@ Net income attributable to the bank (RI 14), annualized, over RC-K avg assets.
 - Disclosure: SURVEY_OPTIONAL
 - Higher is better: not meaningful
 
-Median across the issuer's surveyed products of each product's 'Purchase APR median' value. What that CFPB column measures is UNVERIFIED (leading hypothesis: the APR offered to a median credit-score tier, not a statistical median); see the tccp_purchase_apr_median TODOs. M4 resolves it against the real workbook. Products with no purchase APR (blank) are excluded. Values are decimal fractions (e.g. 0.2524). 999 is CFPB's 'not offered to this credit tier' sentinel; it appears in the release file as 9.99 and must be scrubbed to missing before the median, never averaged or medianed. Direction is not meaningful for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains (the 25 largest issuers plus a sample), so an issuer may be absent from a release.
+Survey formula: evaluated over the issuer's product rows (tccp_product_name) and aggregated per (tccp_institution_name, tccp_report_date); median() and mean() ignore products whose value is missing or a declared sentinel. Median across the issuer's surveyed products of each product's 'Purchase APR median' value. What that CFPB column measures is UNVERIFIED (leading hypothesis: the APR offered to a median credit-score tier, not a statistical median); see the tccp_purchase_apr_median TODOs. M4 resolves it against the real workbook. Products with no purchase APR (blank) are excluded. Values are decimal fractions (e.g. 0.2524). 999 is CFPB's 'not offered to this credit tier' sentinel; it appears in the release file as 9.99 and must be scrubbed to missing before the median, never averaged or medianed. Direction is not meaningful for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains (the 25 largest issuers plus a sample), so an issuer may be absent from a release.
 
 ### `annual_fee_prevalence`
 
 **Share of products with an annual fee**
 
-- Formula: `count(products where tccp_periodic_fee_type includes 'Annual') / count(products), products identified by tccp_product_name, grouped by (tccp_institution_name, tccp_report_date)`
+- Formula: `mean(contains(tccp_periodic_fee_type, 'Annual'))`
 - Source fields: `tccp_periodic_fee_type`, `tccp_annual_fee`, `tccp_institution_name`, `tccp_product_name`, `tccp_report_date`
 - Source: TCCP
 - Unit: RATIO
@@ -352,7 +352,7 @@ Median across the issuer's surveyed products of each product's 'Purchase APR med
 - Disclosure: SURVEY_OPTIONAL
 - Higher is better: not meaningful
 
-TCCP has no yes/no annual-fee flag. A product carries an annual fee when 'Periodic Fee Type' includes 'Annual'; a populated 'Annual Fee' amount is the cross-check. Direction is not meaningful. Coverage as for median_purchase_apr.
+Survey formula: evaluated over the issuer's product rows (tccp_product_name) and aggregated per (tccp_institution_name, tccp_report_date); median() and mean() ignore products whose value is missing or a declared sentinel. TCCP has no yes/no annual-fee flag. A product carries an annual fee when 'Periodic Fee Type' includes 'Annual'; a populated 'Annual Fee' amount is the cross-check. contains() of a blank 'Periodic Fee Type' is false: in TCCP a blank means no periodic fee is charged (assumption, to be confirmed in M4 against the real workbook). Direction is not meaningful. Coverage as for median_purchase_apr.
 
 ## Source fields
 

@@ -8,6 +8,7 @@ from enum import Enum
 from fractions import Fraction
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from issuer_benchmark.cli import main, render_metrics_markdown
@@ -518,26 +519,31 @@ def test_interchange_rule_is_two_separate_conditions_joined_by_and() -> None:
     assert " AND " in FIELDS["cr_interchange_fees"].availability_condition
 
 
-def _holds(c: Condition, row: dict[str, float]) -> bool:
-    """A generic evaluator written only from the Condition's fields, with no per-field
-    knowledge, demonstrating that a SameReport rule is evaluable against one row."""
-    lhs = abs(row[c.subject]) if c.absolute else row[c.subject]
-    rhs = c.value if c.of_field is None else c.value * row[c.of_field]
-    return lhs > rhs if c.operator is Operator.GT else lhs >= rhs
-
-
 @pytest.mark.parametrize(
     ("ic", "ri5l", "expected"),
     [
         (101, 1000, True),  # clears both
         (100, 1000, False),  # not greater than $100,000
-        (150, 3000, False),  # 150 is exactly 5% of 3000: fails the share test
+        (150, 3000, False),  # 150 is 5% of 3000: fails the share test
+        (700, 10000, False),  # exactly 7%: "exceeds" is strict
         (-150, 1000, True),  # net loss: tested on its absolute value
     ],
 )
-def test_interchange_conditions_evaluate_generically(ic: int, ri5l: int, expected: bool) -> None:
-    row = {"cr_interchange_fees": ic, "cr_other_noninterest_income": ri5l}
-    assert all(_holds(c, row) for c in RULES["cr_interchange_fees"].conditions) is expected
+def test_interchange_rule_evaluates_against_one_row(ic: int, ri5l: int, expected: bool) -> None:
+    """The public evaluator handles the interchange rule from one row, with no
+    interchange-specific code anywhere."""
+    from issuer_benchmark.metrics.disclosure import rule_status
+
+    row = pd.DataFrame(
+        {
+            "rssd_id": [1],
+            "report_date": [pd.Timestamp("2025-06-30")],
+            "filing_form": [FilingForm.FFIEC_041.value],
+            "cr_interchange_fees": [ic],
+            "cr_other_noninterest_income": [ri5l],
+        }
+    )
+    assert bool(rule_status(RULES["cr_interchange_fees"], row).iloc[0]) is expected
 
 
 def test_conditions_reject_malformed_thresholds() -> None:

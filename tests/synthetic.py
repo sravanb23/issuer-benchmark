@@ -28,27 +28,21 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from issuer_benchmark.schema import (
-    FIELDS,
-    AnnualSizeTest,
-    AvailabilityRule,
-    Condition,
-    FilingForm,
-    Operator,
-)
+from issuer_benchmark.metrics.disclosure import rule_status  # the one public evaluator
+from issuer_benchmark.schema import FIELDS, FilingForm
 from issuer_benchmark.schema.panel import BANK_QUARTER_COLUMNS, TCCP_COLUMNS
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 FIXTURE_SEED = 20261214
 
 # Thresholds come from the dictionary's AvailabilityRule objects and are evaluated by
-# one generic routine. Nothing numeric about them, and no field name, is restated here.
+# issuer_benchmark.metrics.disclosure.rule_status. The generator has no evaluator of its
+# own; nothing numeric about the thresholds, and no field name, is restated here.
 _CONDITIONAL = {i: f.availability_rule for i, f in FIELDS.items() if f.availability_rule}
 _FOREIGN_ONLY = tuple(i for i, f in FIELDS.items() if f.forms == frozenset({FilingForm.FFIEC_031}))
 
@@ -123,66 +117,6 @@ def _ytd(flow: np.ndarray, quarters: np.ndarray) -> np.ndarray:
     return out
 
 
-def _compare(c: Condition, values: dict[str, np.ndarray]) -> np.ndarray:
-    """Evaluate one Condition on same-report values. Exact for Fraction shares."""
-    lhs = values[c.subject].astype("float64")
-    if c.absolute:
-        lhs = np.abs(lhs)
-    if c.of_field is None:
-        left, right = lhs, np.float64(c.value)
-    else:
-        share = Fraction(c.value)
-        left = lhs * share.denominator
-        right = share.numerator * values[c.of_field].astype("float64")
-    return left > right if c.operator is Operator.GT else left >= right
-
-
-def _annual(
-    holds: np.ndarray, years: np.ndarray, months: np.ndarray, t: AnnualSizeTest
-) -> np.ndarray:
-    """In-effect status of an AnnualSizeTest given where the condition holds each quarter.
-
-    Starts with the ``effective_from_quarter`` report after the condition held on the
-    previous calendar year's ``test_quarter_month`` report; once in effect, stops after
-    the condition fails on ``cease_after_consecutive_quarters_below`` consecutive
-    quarter-ends. The instructions say an institution *may* cease; the generator does.
-    """
-    n, n_t = holds.shape
-    k = t.cease_after_consecutive_quarters_below
-    quarters = (months - 1) // 3 + 1
-    status = np.zeros((n, n_t), dtype=bool)
-    in_effect = holds[:, 0].copy()
-    status[:, 0] = in_effect
-    for i in range(1, n_t):
-        if quarters[i] == t.effective_from_quarter:
-            test = np.flatnonzero((years == years[i] - 1) & (months == t.test_quarter_month))
-            if test.size:
-                in_effect |= holds[:, test[0]]
-        if i >= k:
-            in_effect &= ~(~holds[:, i - k : i]).all(axis=1)
-        status[:, i] = in_effect
-    return status
-
-
-def _reported(
-    rule: AvailabilityRule,
-    values: dict[str, np.ndarray],
-    forms: np.ndarray,
-    years: np.ndarray,
-    months: np.ndarray,
-) -> np.ndarray:
-    """Whether a CONDITIONAL field is reported: every condition that applies to the
-    filer's form holds. Generic over conditions; private to the generator."""
-    out = np.ones(values[rule.conditions[0].subject].shape, dtype=bool)
-    for c in rule.conditions:
-        holds = _compare(c, values)
-        if isinstance(c.timing, AnnualSizeTest):
-            holds = _annual(holds, years, months, c.timing)
-        applies = np.isin(forms, [f.value for f in c.forms])[:, None]
-        out &= holds | ~applies
-    return out
-
-
 def generate(
     seed: int, config: GeneratorConfig | None = None
 ) -> tuple[SyntheticPanel, GroundTruth]:
@@ -190,7 +124,7 @@ def generate(
     rng = np.random.default_rng(seed)
     n, n_t, burn = cfg.n_institutions, cfg.burn_in_quarters + cfg.n_quarters, cfg.burn_in_quarters
     dates = _quarter_ends(cfg.first_year, -burn, n_t)
-    years, months = dates.year.to_numpy(), dates.month.to_numpy()
+    months = dates.month.to_numpy()
     quarters = (months - 1) // 3 + 1
 
     def u(lo: float, hi: float) -> np.ndarray:
@@ -353,10 +287,20 @@ def generate(
         "ubpr_net_interest_margin": np.round(nim, 2),
         "ubpr_efficiency_ratio": np.round(efficiency, 2),
     }
-    # ---- missingness, from the dictionary's rules (evaluated on true values) -----------
-    true_values = dict(cols)
+    # ---- missingness: the dictionary's rules, evaluated by the public evaluator on the
+    # true values over the full history (burn-in included). Where the history cannot
+    # determine the rule (undetermined), the generator emits the value: an institution
+    # that cannot show it is exempt reports.
+    true_long = pd.DataFrame(
+        {
+            "rssd_id": np.repeat(rssd, n_t),
+            "report_date": np.tile(dates.to_numpy(), n),
+            "filing_form": np.repeat(form, n_t),
+            **{ident: arr.reshape(-1) for ident, arr in cols.items()},
+        }
+    )
     reported = {
-        ident: _reported(rule, true_values, form, years, months)
+        ident: rule_status(rule, true_long).to_numpy(dtype=bool, na_value=True).reshape(n, n_t)
         for ident, rule in _CONDITIONAL.items()
     }
     for ident, mask in reported.items():
