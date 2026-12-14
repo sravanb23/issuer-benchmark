@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,19 @@ from issuer_benchmark.metrics import (
     by_family,
     by_source,
 )
-from issuer_benchmark.schema import FIELDS, SourceField, Verification
+from issuer_benchmark.schema import (
+    FIELDS,
+    AnnualSizeTest,
+    AvailabilityRule,
+    Condition,
+    FilingForm,
+    Operator,
+    SameReport,
+    SourceField,
+    ThresholdUnit,
+    Verification,
+    render_rule,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 METRICS_DOC = REPO_ROOT / "docs" / "metrics.md"
@@ -282,7 +295,7 @@ def test_fields_cite_an_agency_url() -> None:
 
 
 def test_unverified_field_cannot_be_declared_without_todo() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="TODO"):
         SourceField(
             identifier="cr_example",
             source=Source.CALL_REPORT,
@@ -293,6 +306,7 @@ def test_unverified_field_cannot_be_declared_without_todo() -> None:
             verified_url="https://www.federalreserve.gov/",
             verification=Verification.UNVERIFIED,
             line_item_verified=True,
+            forms=frozenset(FilingForm),
         )
 
 
@@ -413,3 +427,142 @@ def test_conditional_metric_without_null_rule_is_caught() -> None:
     )  # type: ignore[arg-type]
     problems = _condition_handling_violations(bad)
     assert len(problems) == 3, problems  # wrong disclosure, no null rule, field not named
+
+
+# M1.3: machine-readable thresholds -----------------------------------------------
+RULES = {i: f.availability_rule for i, f in FIELDS.items() if f.availability_rule is not None}
+
+
+def test_conditional_fields_carry_a_structured_rule() -> None:
+    for f in FIELDS.values():
+        assert f.is_conditional == (f.availability_rule is not None)
+        assert bool(f.availability_condition.strip()) == f.is_conditional, f.identifier
+
+
+def test_availability_prose_is_rendered_from_the_rule_not_stored() -> None:
+    names = {fld.name for fld in dataclasses.fields(SourceField)}
+    assert "availability_condition" not in names  # no hand-maintained copy can exist
+    for ident, rule in RULES.items():
+        assert FIELDS[ident].availability_condition == render_rule(rule)
+
+
+def _expected_numeral(c: Condition) -> str:
+    """The numeral a condition's prose must contain, derived independently of the renderer."""
+    if c.unit is ThresholdUnit.USD_THOUSANDS:
+        return f"${int(c.value) * 1000:,}"
+    pct = Fraction(c.value) * 100
+    return f"{pct.numerator} percent" if pct.denominator == 1 else f"{float(pct):g} percent"
+
+
+@pytest.mark.parametrize("ident", sorted(RULES))
+def test_every_threshold_prose_contains_its_own_numeral(ident: str) -> None:
+    prose = FIELDS[ident].availability_condition
+    for c in RULES[ident].conditions:
+        assert _expected_numeral(c) in prose, (ident, _expected_numeral(c), prose)
+        assert c.subject in prose and f"[{c.operator.value}]" in prose
+        if c.of_field:
+            assert c.of_field in prose
+
+
+def test_changing_a_threshold_changes_its_prose() -> None:
+    rule = RULES["cr_interchange_fees"]
+    moved = dataclasses.replace(
+        rule, conditions=(dataclasses.replace(rule.conditions[0], value=250), rule.conditions[1])
+    )
+    assert "$250,000" in render_rule(moved) and "$100,000" not in render_rule(moved)
+
+
+def test_no_hand_typed_threshold_numerals_in_source() -> None:
+    """Prose numerals for thresholds may only come from render_rule, never typed by hand."""
+    src = REPO_ROOT / "src" / "issuer_benchmark"
+    numerals = {_expected_numeral(c) for r in RULES.values() for c in r.conditions}
+    numerals |= {"$100 million", "100 million"}
+    for path in (src / "schema" / "fields.py", src / "metrics" / "dictionary.py"):
+        text = path.read_text(encoding="utf-8")
+        for numeral in numerals:
+            assert numeral not in text, f"{path.name} hand-types threshold numeral {numeral!r}"
+
+
+def test_other_borrowed_money_rule_is_one_explicit_condition() -> None:
+    rule = RULES["cr_avg_other_borrowed_money"]
+    assert isinstance(rule, AvailabilityRule) and len(rule.conditions) == 1
+    (c,) = rule.conditions
+    assert c.subject == "cr_total_assets" and c.subject in FIELDS
+    assert (c.operator, c.value, c.unit) == (Operator.GE, 100_000, ThresholdUnit.USD_THOUSANDS)
+    assert c.forms == frozenset({FilingForm.FFIEC_041}) and not c.absolute
+    assert c.timing == AnnualSizeTest(
+        test_quarter_month=6, effective_from_quarter=1, cease_after_consecutive_quarters_below=4
+    )
+    assert "general-instructions" in rule.source_url
+
+
+def test_interchange_rule_is_two_separate_conditions_joined_by_and() -> None:
+    rule = RULES["cr_interchange_fees"]
+    absolute, relative = rule.conditions
+    assert (absolute.subject, absolute.operator, absolute.value, absolute.unit) == (
+        "cr_interchange_fees",
+        Operator.GT,
+        100,
+        ThresholdUnit.USD_THOUSANDS,
+    )
+    assert absolute.absolute and absolute.of_field is None
+    assert (relative.subject, relative.operator, relative.value, relative.unit) == (
+        "cr_interchange_fees",
+        Operator.GT,
+        Fraction(7, 100),
+        ThresholdUnit.SHARE_OF_FIELD,
+    )
+    assert relative.absolute and relative.of_field == "cr_other_noninterest_income"
+    for c in rule.conditions:
+        assert c.forms == frozenset(FilingForm) and c.timing == SameReport()
+    assert " AND " in FIELDS["cr_interchange_fees"].availability_condition
+
+
+def _holds(c: Condition, row: dict[str, float]) -> bool:
+    """A generic evaluator written only from the Condition's fields, with no per-field
+    knowledge, demonstrating that a SameReport rule is evaluable against one row."""
+    lhs = abs(row[c.subject]) if c.absolute else row[c.subject]
+    rhs = c.value if c.of_field is None else c.value * row[c.of_field]
+    return lhs > rhs if c.operator is Operator.GT else lhs >= rhs
+
+
+@pytest.mark.parametrize(
+    ("ic", "ri5l", "expected"),
+    [
+        (101, 1000, True),  # clears both
+        (100, 1000, False),  # not greater than $100,000
+        (150, 3000, False),  # 150 is exactly 5% of 3000: fails the share test
+        (-150, 1000, True),  # net loss: tested on its absolute value
+    ],
+)
+def test_interchange_conditions_evaluate_generically(ic: int, ri5l: int, expected: bool) -> None:
+    row = {"cr_interchange_fees": ic, "cr_other_noninterest_income": ri5l}
+    assert all(_holds(c, row) for c in RULES["cr_interchange_fees"].conditions) is expected
+
+
+def test_conditions_reject_malformed_thresholds() -> None:
+    forms = frozenset(FilingForm)
+    with pytest.raises(ValueError):
+        Condition(
+            "cr_total_assets", Operator.GT, Fraction(1, 2), ThresholdUnit.USD_THOUSANDS, forms
+        )
+    with pytest.raises(ValueError):
+        Condition(
+            "cr_interchange_fees",
+            Operator.GT,
+            Fraction(7, 100),
+            ThresholdUnit.SHARE_OF_FIELD,
+            forms,
+        )
+    with pytest.raises(ValueError):
+        Condition("cr_total_assets", Operator.GT, 100, ThresholdUnit.USD_THOUSANDS, frozenset())
+
+
+def test_form_scope_of_call_report_fields() -> None:
+    only_031 = {i for i, f in FIELDS.items() if f.forms == frozenset({FilingForm.FFIEC_031})}
+    assert only_031 == {"cr_deposits_foreign", "cr_avg_ib_deposits_foreign"}
+    for f in FIELDS.values():
+        if f.source is Source.CALL_REPORT:
+            assert f.forms, f.identifier
+        else:
+            assert not f.forms, f.identifier

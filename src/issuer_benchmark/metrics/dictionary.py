@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
 
-from issuer_benchmark.schema.fields import Source
+from issuer_benchmark.schema.fields import FIELDS, Source
 
 __all__ = [
     "METRICS",
@@ -137,8 +137,9 @@ _INTERCHANGE_RULE = (
     "Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is "
     "folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, "
     "RIAD B497) and is itemized separately in Schedule RI-E item 1.f (cr_interchange_fees, "
-    "RIAD F555) only when the amount BOTH (1) is greater than $100,000 AND (2) exceeds "
-    "7 percent of Schedule RI item 5.l. If either condition fails the bank need not report "
+    "RIAD F555) only under its availability rule, rendered here from the structured rule in "
+    f"schema.fields: {FIELDS['cr_interchange_fees'].availability_condition} "
+    "If either condition fails the bank need not report "
     "F555, so a blank F555 means 'not disclosed' and must never be read as zero. "
     "Net losses: where a component is a net loss, the threshold is tested on its absolute "
     "value and the disclosed amount is reported with a minus sign. The M3 disclosure layer "
@@ -460,8 +461,10 @@ _METRICS: tuple[Metric, ...] = (
             "the ratio is slightly overstated for issuers with material sub debt. "
             "cr_avg_ib_deposits_foreign is structurally 0 for FFIEC 041 filers (no foreign "
             "offices); that is a true zero, not a missing value. HK16/HK17 begin 2017-03-31. "
-            "Availability (CONDITIONAL): cr_avg_other_borrowed_money is completed on the "
-            "FFIEC 041 only by institutions with $100 million or more in total assets. Where a "
+            "Availability (CONDITIONAL): cr_avg_other_borrowed_money is subject to a size test "
+            "that is NOT a current-quarter assets test. Rendered from its structured rule: "
+            f"{FIELDS['cr_avg_other_borrowed_money'].availability_condition} "
+            "Where a "
             "required denominator component is unavailable because the institution falls "
             f"below a reporting threshold, cost_of_funds {_NULL_PHRASE}. It is never computed "
             "over a partial denominator: silently dropping a term shrinks the denominator, "
