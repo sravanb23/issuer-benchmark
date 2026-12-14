@@ -1,0 +1,2 @@
+# docs/metrics.md is generated and compared byte-for-byte in tests: keep LF everywhere.
+docs/metrics.md text eol=lf

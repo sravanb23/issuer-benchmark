@@ -1,0 +1,537 @@
+"""The metric dictionary: the single source of truth for every scorecard metric.
+
+Downstream code refers to metrics by ``key`` and never restates a formula, unit,
+direction or disclosure rule. This module defines; it does not compute.
+
+Conventions used by ``formula`` strings
+---------------------------------------
+* Identifiers are ``SourceField`` identifiers from ``issuer_benchmark.schema.fields``.
+* Call Report income-statement items are calendar year-to-date. A metric whose
+  ``periodicity`` is ``FLOW_ANNUALIZED`` scales its YTD flow to an annual rate
+  (x 4 / q, where q is the quarter number of the report date) before dividing; the
+  formula string shows the ratio and the periodicity carries the annualization.
+* Balances in a formula are as of the report date unless the field is an RC-K
+  quarterly average (``cr_avg_*``).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import Enum
+from types import MappingProxyType
+
+from issuer_benchmark.schema.fields import Source
+
+__all__ = [
+    "METRICS",
+    "Disclosure",
+    "Family",
+    "Metric",
+    "Periodicity",
+    "Source",
+    "Unit",
+    "by_family",
+    "by_source",
+]
+
+_SNAKE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
+
+
+class Family(Enum):
+    SCALE_MIX = "Scale and mix"
+    REVENUE = "Revenue"
+    CREDIT = "Credit"
+    EFFICIENCY = "Efficiency"
+    FUNDING_PROFIT = "Funding and profitability"
+    PRICING = "Pricing"
+
+
+class Unit(Enum):
+    USD_THOUSANDS = "USD thousands"
+    RATIO = "ratio (decimal fraction)"
+    PERCENT = "percent"
+    BPS = "basis points"
+    COUNT = "count"
+    YEARS = "years"
+
+
+class Periodicity(Enum):
+    POINT_IN_TIME = "balance as of the report date"
+    FLOW_QUARTERLY = "flow over the single quarter"
+    FLOW_ANNUALIZED = "flow scaled to an annual rate"
+
+
+class Disclosure(Enum):
+    ALWAYS_REPORTED = "reported by every filer of the source"
+    THRESHOLD_GATED = "reported only when a size threshold is met; blank is not zero"
+    SURVEY_OPTIONAL = "present only for issuers included in the survey release"
+
+
+@dataclass(frozen=True)
+class Metric:
+    key: str
+    label: str
+    family: Family
+    formula: str
+    source_fields: tuple[str, ...]
+    source: Source
+    unit: Unit
+    periodicity: Periodicity
+    disclosure: Disclosure
+    higher_is_better: bool | None
+    notes: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.key, str) or not _SNAKE.match(self.key):
+            raise ValueError(f"metric key must be snake_case: {self.key!r}")
+        for attr, enum_type in (
+            ("family", Family),
+            ("source", Source),
+            ("unit", Unit),
+            ("periodicity", Periodicity),
+            ("disclosure", Disclosure),
+        ):
+            value = getattr(self, attr)
+            if not isinstance(value, enum_type):
+                raise TypeError(f"{self.key}: {attr} must be a {enum_type.__name__}, got {value!r}")
+        for attr in ("label", "formula", "notes"):
+            value = getattr(self, attr)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{self.key}: {attr} must be a non-empty string")
+        if not isinstance(self.source_fields, tuple) or not self.source_fields:
+            raise ValueError(f"{self.key}: source_fields must be a non-empty tuple")
+        if not all(isinstance(f, str) and f for f in self.source_fields):
+            raise ValueError(f"{self.key}: source_fields must be non-empty strings")
+        if self.higher_is_better is not None and not isinstance(self.higher_is_better, bool):
+            raise TypeError(f"{self.key}: higher_is_better must be bool or None")
+
+
+_CR = Source.CALL_REPORT
+_ALWAYS = Disclosure.ALWAYS_REPORTED
+_PIT = Periodicity.POINT_IN_TIME
+_ANN = Periodicity.FLOW_ANNUALIZED
+
+_AVG_IB_LIABILITIES = (
+    "cr_avg_ib_transaction_accounts",
+    "cr_avg_savings_deposits",
+    "cr_avg_time_deposits_le_250k",
+    "cr_avg_time_deposits_gt_250k",
+    "cr_avg_ib_deposits_foreign",
+    "cr_avg_fed_funds_purchased_repos",
+    "cr_avg_other_borrowed_money",
+)
+
+_INTERCHANGE_RULE = (
+    "Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is "
+    "folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, "
+    "RIAD B497) and is itemized separately in Schedule RI-E (cr_interchange_fees, RIAD F555) "
+    "only when the amount BOTH (1) exceeds $100,000 AND (2) exceeds 7 percent of Schedule RI "
+    "item 5.l. If either condition fails the bank need not report F555, so a blank F555 means "
+    "'not disclosed' and must never be read as zero. The gating logic is implemented in M3, "
+    "which must read this rule from here rather than restating it. "
+    "Verification: the $100,000 / 7 percent thresholds are the project's stated rule; the "
+    "current RI-E instruction text was not retrieved in M1, and the MDRM description of B497 "
+    "still carries an older 1-percent-of-revenue threshold. "
+    "Scope: F555 covers bank card (debit) as well as credit card interchange, and is a "
+    "consolidated YTD flow divided by a domestic-offices average balance."
+)
+
+_METRICS: tuple[Metric, ...] = (
+    # ---------------------------------------------------------------- SCALE_MIX
+    Metric(
+        key="total_assets",
+        label="Total assets ($000)",
+        family=Family.SCALE_MIX,
+        formula="cr_total_assets",
+        source_fields=("cr_total_assets",),
+        source=_CR,
+        unit=Unit.USD_THOUSANDS,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=None,
+        notes="Size, not performance: direction is not meaningful.",
+    ),
+    Metric(
+        key="card_loans",
+        label="Credit card loans ($000)",
+        family=Family.SCALE_MIX,
+        formula="cr_card_loans",
+        source_fields=("cr_card_loans",),
+        source=_CR,
+        unit=Unit.USD_THOUSANDS,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=None,
+        notes=(
+            "Consumer credit card loans outstanding (RC-C Part I item 6.a). Consolidated (RCFD) "
+            "for FFIEC 031 filers, RCON for 041. Excludes business cards and card-related "
+            "loans secured by real estate, which RC-C reports elsewhere."
+        ),
+    ),
+    Metric(
+        key="card_share_of_loans",
+        label="Card loans / total loans",
+        family=Family.SCALE_MIX,
+        formula="cr_card_loans / cr_total_loans_and_leases",
+        source_fields=("cr_card_loans", "cr_total_loans_and_leases"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=None,
+        notes="Business-mix descriptor: how card-concentrated the loan book is.",
+    ),
+    Metric(
+        key="deposits_to_assets",
+        label="Deposits / total assets",
+        family=Family.SCALE_MIX,
+        formula="(cr_deposits_domestic + cr_deposits_foreign) / cr_total_assets",
+        source_fields=("cr_deposits_domestic", "cr_deposits_foreign", "cr_total_assets"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=None,
+        notes=(
+            "Funding-mix descriptor. cr_deposits_foreign is reported on FFIEC 031 only; treat as "
+            "0 for 041 filers, where RCON2200 is already total deposits."
+        ),
+    ),
+    # ------------------------------------------------------------------ REVENUE
+    Metric(
+        key="net_interest_margin",
+        label="Net interest margin (%)",
+        family=Family.REVENUE,
+        formula="ubpr_net_interest_margin",
+        source_fields=("ubpr_net_interest_margin",),
+        source=Source.UBPR,
+        unit=Unit.PERCENT,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=True,
+        notes=(
+            "Taken from the UBPR as published (UBPRE018, Net Interest Income (TE) as a percent "
+            "of Average Earning Assets); do not rederive from Call Report items. Tax-equivalent "
+            "and annualized by FFIEC (PCTOFANN)."
+        ),
+    ),
+    Metric(
+        key="card_interest_yield",
+        label="Card interest yield",
+        family=Family.REVENUE,
+        formula="cr_interest_income_card_loans / cr_avg_card_loans",
+        source_fields=("cr_interest_income_card_loans", "cr_avg_card_loans"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=True,
+        notes=(
+            "Numerator includes interest, fees and similar charges on card loans. Both numerator "
+            "(RIAD B485) and denominator (RCON B561) are domestic-offices measures, so the "
+            "scopes match. Numerator is YTD; denominator is the current-quarter average."
+        ),
+    ),
+    Metric(
+        key="interchange_yield",
+        label="Interchange yield",
+        family=Family.REVENUE,
+        formula="cr_interchange_fees / cr_avg_card_loans",
+        source_fields=("cr_interchange_fees", "cr_avg_card_loans", "cr_other_noninterest_income"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=Disclosure.THRESHOLD_GATED,
+        higher_is_better=True,
+        notes=_INTERCHANGE_RULE,
+    ),
+    Metric(
+        key="noninterest_income_to_avg_assets",
+        label="Noninterest income / avg assets",
+        family=Family.REVENUE,
+        formula="cr_total_noninterest_income / cr_avg_total_assets",
+        source_fields=("cr_total_noninterest_income", "cr_avg_total_assets"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=True,
+        notes="Total noninterest income (RI 5.m), annualized, over RC-K average total assets.",
+    ),
+    Metric(
+        key="total_revenue_yield",
+        label="Total revenue / avg assets",
+        family=Family.REVENUE,
+        formula="(cr_net_interest_income + cr_total_noninterest_income) / cr_avg_total_assets",
+        source_fields=(
+            "cr_net_interest_income",
+            "cr_total_noninterest_income",
+            "cr_avg_total_assets",
+        ),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=True,
+        notes="Net interest income is not tax-equivalent here, unlike the UBPR NIM.",
+    ),
+    # ------------------------------------------------------------------- CREDIT
+    Metric(
+        key="card_net_chargeoff_rate",
+        label="Card net charge-off rate",
+        family=Family.CREDIT,
+        formula="(cr_card_chargeoffs - cr_card_recoveries) / cr_avg_card_loans",
+        source_fields=("cr_card_chargeoffs", "cr_card_recoveries", "cr_avg_card_loans"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes=(
+            "Charge-offs net of recoveries, annualized. RI-B charge-offs and recoveries are "
+            "consolidated, while RC-K B561 is a domestic-offices average: for FFIEC 031 filers "
+            "with foreign card portfolios the numerator scope is wider than the denominator."
+        ),
+    ),
+    Metric(
+        key="card_delinquency_30_89",
+        label="Card loans 30-89 days past due",
+        family=Family.CREDIT,
+        formula="cr_card_pd_30_89 / cr_card_loans",
+        source_fields=("cr_card_pd_30_89", "cr_card_loans"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes="Early-stage delinquency, still accruing, as of the report date.",
+    ),
+    Metric(
+        key="card_nonaccrual_and_90_plus",
+        label="Card loans 90+ days past due or nonaccrual",
+        family=Family.CREDIT,
+        formula="(cr_card_pd_90_plus + cr_card_nonaccrual) / cr_card_loans",
+        source_fields=("cr_card_pd_90_plus", "cr_card_nonaccrual", "cr_card_loans"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes=(
+            "Late-stage delinquency. Card loans are commonly kept accruing until charge-off, so "
+            "the 90+ still-accruing column usually dominates the nonaccrual column."
+        ),
+    ),
+    Metric(
+        key="allowance_coverage",
+        label="Allowance / total loans",
+        family=Family.CREDIT,
+        formula="cr_allowance_loans_leases / cr_total_loans_and_leases",
+        source_fields=("cr_allowance_loans_leases", "cr_total_loans_and_leases"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=None,
+        notes=(
+            "Allowance for credit losses on loans and leases (CECL). Direction is ambiguous: a "
+            "higher reserve is more conservative but also signals higher expected losses. "
+            "Denominator includes loans held for sale, which carry no allowance."
+        ),
+    ),
+    Metric(
+        key="provision_to_avg_assets",
+        label="Provision / avg assets",
+        family=Family.CREDIT,
+        formula="cr_provisions_for_credit_losses / cr_avg_total_assets",
+        source_fields=("cr_provisions_for_credit_losses", "cr_avg_total_assets"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes=(
+            "Provisions for credit losses on all in-scope financial assets (RI 4, RIAD JJ33), "
+            "not loans only. JJ33 begins 2019-03-31; earlier history uses RIAD4230."
+        ),
+    ),
+    # --------------------------------------------------------------- EFFICIENCY
+    Metric(
+        key="efficiency_ratio",
+        label="Efficiency ratio (%)",
+        family=Family.EFFICIENCY,
+        formula="ubpr_efficiency_ratio",
+        source_fields=("ubpr_efficiency_ratio",),
+        source=Source.UBPR,
+        unit=Unit.PERCENT,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes=(
+            "Taken from the UBPR as published (UBPRE088); do not rederive. FFIEC computes it "
+            "as PCTOF of two YTD flows (overhead over NII(TE) + noninterest income), so it is "
+            "not explicitly annualized: the period length cancels and the value is directly "
+            "comparable with the annualized metrics."
+        ),
+    ),
+    Metric(
+        key="noninterest_expense_to_avg_assets",
+        label="Noninterest expense / avg assets",
+        family=Family.EFFICIENCY,
+        formula="cr_total_noninterest_expense / cr_avg_total_assets",
+        source_fields=("cr_total_noninterest_expense", "cr_avg_total_assets"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes="Total noninterest expense (RI 7.e), annualized, over RC-K average total assets.",
+    ),
+    Metric(
+        key="salary_expense_to_avg_assets",
+        label="Salaries and benefits / avg assets",
+        family=Family.EFFICIENCY,
+        formula="cr_salaries_and_benefits / cr_avg_total_assets",
+        source_fields=("cr_salaries_and_benefits", "cr_avg_total_assets"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes="Salaries and employee benefits (RI 7.a), annualized.",
+    ),
+    Metric(
+        key="assets_per_employee",
+        label="Assets per FTE employee ($000)",
+        family=Family.EFFICIENCY,
+        formula="cr_total_assets / cr_fte_employees",
+        source_fields=("cr_total_assets", "cr_fte_employees"),
+        source=_CR,
+        unit=Unit.USD_THOUSANDS,
+        periodicity=_PIT,
+        disclosure=_ALWAYS,
+        higher_is_better=True,
+        notes=(
+            "USD thousands of total assets per full-time-equivalent employee at period end. The "
+            "UBPR's own 'Assets Per Employee' (UBPRE090) is in $ millions; do not mix the two."
+        ),
+    ),
+    # ----------------------------------------------------------- FUNDING_PROFIT
+    Metric(
+        key="cost_of_funds",
+        label="Cost of funds",
+        family=Family.FUNDING_PROFIT,
+        formula=(
+            "cr_total_interest_expense / (cr_avg_ib_transaction_accounts + cr_avg_savings_deposits"
+            " + cr_avg_time_deposits_le_250k + cr_avg_time_deposits_gt_250k"
+            " + cr_avg_ib_deposits_foreign + cr_avg_fed_funds_purchased_repos"
+            " + cr_avg_other_borrowed_money)"
+        ),
+        source_fields=("cr_total_interest_expense", *_AVG_IB_LIABILITIES),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=False,
+        notes=(
+            "Average interest-bearing liabilities = the RC-K quarterly averages of interest-"
+            "bearing deposits and borrowings. RC-K has no average for subordinated notes or "
+            "trading liabilities, whose interest is nonetheless in total interest expense, so "
+            "the ratio is slightly overstated for issuers with material sub debt. "
+            "cr_avg_ib_deposits_foreign is 0 for FFIEC 041 filers. HK16/HK17 begin 2017-03-31."
+        ),
+    ),
+    Metric(
+        key="return_on_assets",
+        label="Return on assets",
+        family=Family.FUNDING_PROFIT,
+        formula="cr_net_income / cr_avg_total_assets",
+        source_fields=("cr_net_income", "cr_avg_total_assets"),
+        source=_CR,
+        unit=Unit.RATIO,
+        periodicity=_ANN,
+        disclosure=_ALWAYS,
+        higher_is_better=True,
+        notes="Net income attributable to the bank (RI 14), annualized, over RC-K avg assets.",
+    ),
+    # ------------------------------------------------------------------ PRICING
+    Metric(
+        key="median_purchase_apr",
+        label="Median purchase APR (%)",
+        family=Family.PRICING,
+        formula=(
+            "100 * median(tccp_purchase_apr_median) over the issuer's products, grouped by "
+            "(tccp_institution_name, tccp_report_date)"
+        ),
+        source_fields=(
+            "tccp_purchase_apr_median",
+            "tccp_institution_name",
+            "tccp_product_name",
+            "tccp_report_date",
+        ),
+        source=Source.TCCP,
+        unit=Unit.PERCENT,
+        periodicity=_PIT,
+        disclosure=Disclosure.SURVEY_OPTIONAL,
+        higher_is_better=None,
+        notes=(
+            "Median across the issuer's surveyed products of each product's median purchase "
+            "APR. Products with no purchase APR (blank) are excluded. The CFPB column mixes "
+            "scales (mostly decimal fractions such as 0.2524, some percents such as 9.99); the "
+            "loader must normalise to a fraction before the x100. Direction is not meaningful "
+            "for a benchmark of issuers. Coverage is whatever the CFPB survey panel contains "
+            "(the 25 largest issuers plus a sample), so an issuer may be absent from a release."
+        ),
+    ),
+    Metric(
+        key="annual_fee_prevalence",
+        label="Share of products with an annual fee",
+        family=Family.PRICING,
+        formula=(
+            "count(products where tccp_periodic_fee_type includes 'Annual') / count(products), "
+            "products identified by tccp_product_name, grouped by "
+            "(tccp_institution_name, tccp_report_date)"
+        ),
+        source_fields=(
+            "tccp_periodic_fee_type",
+            "tccp_annual_fee",
+            "tccp_institution_name",
+            "tccp_product_name",
+            "tccp_report_date",
+        ),
+        source=Source.TCCP,
+        unit=Unit.RATIO,
+        periodicity=_PIT,
+        disclosure=Disclosure.SURVEY_OPTIONAL,
+        higher_is_better=None,
+        notes=(
+            "TCCP has no yes/no annual-fee flag. A product carries an annual fee when "
+            "'Periodic Fee Type' includes 'Annual'; a populated 'Annual Fee' amount is the "
+            "cross-check. Direction is not meaningful. Coverage as for median_purchase_apr."
+        ),
+    ),
+)
+
+
+def _index(metrics: tuple[Metric, ...]) -> Mapping[str, Metric]:
+    out: dict[str, Metric] = {}
+    for m in metrics:
+        if m.key in out:
+            raise ValueError(f"duplicate metric key: {m.key}")
+        out[m.key] = m
+    return MappingProxyType(out)
+
+
+METRICS: Mapping[str, Metric] = _index(_METRICS)
+
+
+def by_family(family: Family) -> tuple[Metric, ...]:
+    """Metrics in ``family``, in dictionary order."""
+    return tuple(m for m in METRICS.values() if m.family is family)
+
+
+def by_source(source: Source) -> tuple[Metric, ...]:
+    """Metrics whose ``source`` is ``source``, in dictionary order."""
+    return tuple(m for m in METRICS.values() if m.source is source)
