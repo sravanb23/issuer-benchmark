@@ -7,6 +7,7 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -125,6 +126,63 @@ def _cmd_docs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_import_manual(args: argparse.Namespace) -> int:
+    from datetime import datetime
+
+    from issuer_benchmark.sources.base import Cache
+
+    when = datetime.fromisoformat(args.retrieved)
+    if when.tzinfo is None:
+        raise SystemExit("--retrieved needs a timezone, e.g. 2026-12-14T16:59:00-05:00")
+    v = Cache(args.raw_dir).import_manual(
+        args.source, args.date, args.file, retrieved_at=when, origin=args.origin
+    )
+    print(json.dumps(v.__dict__, indent=2))
+    return 0
+
+
+def _cmd_load(args: argparse.Namespace) -> int:
+    from issuer_benchmark.sources import load_quarter
+    from issuer_benchmark.sources.base import Cache, RefreshPolicy
+
+    policy = (
+        RefreshPolicy.offline(accept_stale=args.accept_stale)
+        if args.offline
+        else RefreshPolicy(accept_stale=args.accept_stale)
+    )
+    q = load_quarter(args.date, Cache(args.raw_dir), policy)
+    hc = q.holding_companies
+    summary = {
+        "report_date": str(q.report_date.date()),
+        "call_report": {
+            "cdr_as_of": q.call_report.cdr_as_of,
+            "filers_by_form": q.call_report.filers_by_form,
+            "structural_zeros": q.call_report.structural_zeros,
+        },
+        "ubpr": {"produced": q.ubpr.produced, "banks": len(q.ubpr.frame)},
+        "bank_quarters": len(q.bank_quarters),
+        "tccp": {
+            "products": q.tccp.products,
+            "institutions": q.tccp.institutions,
+            "duplicate_keys": q.tccp.duplicate_keys,
+            "exact_duplicates": q.tccp.exact_duplicates,
+            "blank_fee_type": q.tccp.blank_fee_type,
+            "sentinel_counts": q.tccp.sentinel_counts,
+        },
+        "y9c": {"rows_in_file": q.y9c.rows_in_file, "y9c_filers": q.y9c.y9c_filers},
+        "holding_company_join": {
+            "by_outcome": hc["hc_match"].value_counts().to_dict(),
+            "distinct_holding_companies_matched": int(hc["hc_rssd_id"].nunique()),
+            "joint_control_banks": int((hc["hc_top_tier_filers"] > 1).sum()),
+        },
+    }
+    print(json.dumps(summary, indent=2))
+    if args.manifest:
+        Path(args.manifest).write_text(q.manifest.to_json(), encoding="utf-8")
+        print(f"wrote {args.manifest}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="issuer-benchmark",
@@ -149,6 +207,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit 1 if the file differs from what would be generated",
     )
     docs.set_defaults(func=_cmd_docs)
+
+    load = sub.add_parser("load", help="load one report date from all four sources")
+    load.add_argument("--date", required=True, help="report date, e.g. 2025-12-31")
+    load.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
+    load.add_argument("--offline", action="store_true", help="never fetch; use the cache only")
+    load.add_argument(
+        "--accept-stale", action="store_true", help="use (and flag) vintages past max age"
+    )
+    load.add_argument("--manifest", type=Path, help="write the run's vintage manifest here")
+    load.set_defaults(func=_cmd_load)
+
+    imp = sub.add_parser(
+        "import-manual", help="cache a file downloaded by hand (e.g. from NIC) as a vintage"
+    )
+    imp.add_argument("--source", required=True, help="y9c or nic_relationships, ...")
+    imp.add_argument("--date", required=True, help="report date the file is used for")
+    imp.add_argument("--file", required=True, type=Path)
+    imp.add_argument("--retrieved", required=True, help="ISO time it was downloaded, with tz")
+    imp.add_argument("--origin", required=True, help="where it came from (URL or page)")
+    imp.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
+    imp.set_defaults(func=_cmd_import_manual)
     return parser
 
 
