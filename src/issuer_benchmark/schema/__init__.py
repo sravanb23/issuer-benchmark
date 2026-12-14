@@ -1,5 +1,21 @@
 """Declared source fields from agency datasets."""
 
-from issuer_benchmark.schema.fields import FIELDS, Source, SourceField, Verification
+from issuer_benchmark.schema.fields import (
+    FIELDS,
+    FilingForm,
+    ItemizationThreshold,
+    SizeThreshold,
+    Source,
+    SourceField,
+    Verification,
+)
 
-__all__ = ["FIELDS", "Source", "SourceField", "Verification"]
+__all__ = [
+    "FIELDS",
+    "FilingForm",
+    "ItemizationThreshold",
+    "SizeThreshold",
+    "Source",
+    "SourceField",
+    "Verification",
+]

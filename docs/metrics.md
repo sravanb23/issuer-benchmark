@@ -308,7 +308,7 @@ USD thousands of total assets per full-time-equivalent employee at period end. T
 - Disclosure: CONDITIONAL
 - Higher is better: False
 
-Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is structurally 0 for FFIEC 041 filers (no foreign offices); that is a true zero, not a missing value. HK16/HK17 begin 2017-03-31. Availability (CONDITIONAL): cr_avg_other_borrowed_money is completed on the FFIEC 041 only by institutions with $100 million or more in total assets. Where a required denominator component is unavailable because the institution falls below a reporting threshold, cost_of_funds evaluates to null. It is never computed over a partial denominator: silently dropping a term shrinks the denominator, inflates the ratio, and produces a number that looks fine.
+Average interest-bearing liabilities = the RC-K quarterly averages of interest-bearing deposits and borrowings. RC-K has no average for subordinated notes or trading liabilities, whose interest is nonetheless in total interest expense, so the ratio is slightly overstated for issuers with material sub debt. cr_avg_ib_deposits_foreign is structurally 0 for FFIEC 041 filers (no foreign offices); that is a true zero, not a missing value. HK16/HK17 begin 2017-03-31. Availability (CONDITIONAL): cr_avg_other_borrowed_money is completed on the FFIEC 041 only by institutions that meet the $100 million total-assets test, which is measured on the previous June 30 and persists for four quarters below the line (structured in its availability_rule; do not test current-quarter assets). Where a required denominator component is unavailable because the institution falls below a reporting threshold, cost_of_funds evaluates to null. It is never computed over a partial denominator: silently dropping a term shrinks the denominator, inflates the ratio, and produces a number that looks fine.
 
 ### `return_on_assets`
 
@@ -404,7 +404,7 @@ Identity = code/column and meaning confirmed against the agency dictionary. Line
 
 These fields are reported only when the condition holds. A missing value means 'not reported', never zero. Any metric using one evaluates to null when it is unavailable, never to a partial computation.
 
-- `cr_avg_other_borrowed_money` (used by `cost_of_funds`): FFIEC 041: completed only by institutions with $100 million or more in total assets (RC-K instructions, note to 041 item 13). FFIEC 031: always completed.
+- `cr_avg_other_borrowed_money` (used by `cost_of_funds`): FFIEC 041: completed only when total assets in the June 30 report of the previous calendar year were $100 million or more; reporting starts with the March report, and once started continues until total assets are below $100 million for four consecutive quarter-ends (General Instructions, Shifts in Reporting Status). FFIEC 031: always completed.
 - `cr_interchange_fees` (used by `interchange_yield`): Itemized in RI-E item 1.f only when abs(amount) is greater than $100,000 AND exceeds 7 percent of Schedule RI item 5.l (RI-E item 1 instructions).
 
 ## Open verification TODOs

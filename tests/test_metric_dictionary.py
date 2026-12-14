@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,14 @@ from issuer_benchmark.metrics import (
     by_family,
     by_source,
 )
-from issuer_benchmark.schema import FIELDS, SourceField, Verification
+from issuer_benchmark.schema import (
+    FIELDS,
+    FilingForm,
+    ItemizationThreshold,
+    SizeThreshold,
+    SourceField,
+    Verification,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 METRICS_DOC = REPO_ROOT / "docs" / "metrics.md"
@@ -282,7 +290,7 @@ def test_fields_cite_an_agency_url() -> None:
 
 
 def test_unverified_field_cannot_be_declared_without_todo() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="TODO"):
         SourceField(
             identifier="cr_example",
             source=Source.CALL_REPORT,
@@ -293,6 +301,7 @@ def test_unverified_field_cannot_be_declared_without_todo() -> None:
             verified_url="https://www.federalreserve.gov/",
             verification=Verification.UNVERIFIED,
             line_item_verified=True,
+            forms=frozenset(FilingForm),
         )
 
 
@@ -413,3 +422,40 @@ def test_conditional_metric_without_null_rule_is_caught() -> None:
     )  # type: ignore[arg-type]
     problems = _condition_handling_violations(bad)
     assert len(problems) == 3, problems  # wrong disclosure, no null rule, field not named
+
+
+# M1.3: machine-readable thresholds -----------------------------------------------
+def test_conditional_fields_carry_a_structured_rule() -> None:
+    for f in FIELDS.values():
+        assert f.is_conditional == (f.availability_rule is not None)
+        assert bool(f.availability_condition.strip()) == f.is_conditional, f.identifier
+
+
+def test_other_borrowed_money_size_threshold() -> None:
+    rule = FIELDS["cr_avg_other_borrowed_money"].availability_rule
+    assert isinstance(rule, SizeThreshold)
+    assert rule.forms == frozenset({FilingForm.FFIEC_041})
+    assert rule.measure == "cr_total_assets" and rule.measure in FIELDS
+    assert rule.at_least_usd_thousands == 100_000  # $100 million, amounts in USD thousands
+    assert rule.test_quarter_month == 6  # previous calendar year's June 30 report
+    assert rule.effective_from_quarter == 1  # begins with the March report
+    assert rule.cease_after_consecutive_quarters_below == 4
+    assert "general-instructions" in rule.source_url
+
+
+def test_interchange_itemization_threshold() -> None:
+    rule = FIELDS["cr_interchange_fees"].availability_rule
+    assert isinstance(rule, ItemizationThreshold)
+    assert rule.greater_than_abs_usd_thousands == 100  # $100,000
+    assert rule.parent == "cr_other_noninterest_income" and rule.parent in FIELDS
+    assert rule.greater_than_share_of_parent == Fraction(7, 100)
+
+
+def test_form_scope_of_call_report_fields() -> None:
+    only_031 = {i for i, f in FIELDS.items() if f.forms == frozenset({FilingForm.FFIEC_031})}
+    assert only_031 == {"cr_deposits_foreign", "cr_avg_ib_deposits_foreign"}
+    for f in FIELDS.values():
+        if f.source is Source.CALL_REPORT:
+            assert f.forms, f.identifier
+        else:
+            assert not f.forms, f.identifier

@@ -24,9 +24,18 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 from types import MappingProxyType
 
-__all__ = ["FIELDS", "Source", "SourceField", "Verification"]
+__all__ = [
+    "FIELDS",
+    "FilingForm",
+    "ItemizationThreshold",
+    "SizeThreshold",
+    "Source",
+    "SourceField",
+    "Verification",
+]
 
 _SNAKE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 
@@ -47,6 +56,76 @@ class Verification(Enum):
     UNVERIFIED = "unverified"
 
 
+class FilingForm(Enum):
+    """Call Report form. Several fields exist on only one of them."""
+
+    FFIEC_031 = "FFIEC 031"  # banks with domestic and foreign offices (or >= $100B)
+    FFIEC_041 = "FFIEC 041"  # banks with domestic offices only
+
+
+_BOTH_FORMS = frozenset(FilingForm)
+
+
+@dataclass(frozen=True)
+class SizeThreshold:
+    """A field is reported only by filers of ``forms`` that meet an asset-size test.
+
+    Encodes the FFIEC 031/041 General Instructions, "Shifts in Reporting Status": the
+    test uses ``measure`` as of the June 30 report of the previous calendar year; a filer
+    that meets it begins reporting with the March report (quarter 1). Once reporting, it
+    continues until ``measure`` is below the threshold for
+    ``cease_after_consecutive_quarters_below`` consecutive quarter-ends, and may cease in
+    the quarter after. A later June 30 at or above the threshold restarts reporting from
+    the following March. Data only: the gating logic lives in the compute layer (M3).
+    """
+
+    forms: frozenset[FilingForm]
+    measure: str  # SourceField identifier the test is applied to
+    at_least_usd_thousands: int  # threshold met when measure >= this
+    test_quarter_month: int  # 6: the June 30 report of the previous calendar year
+    effective_from_quarter: int  # 1: reporting begins with the following March report
+    cease_after_consecutive_quarters_below: int  # 4
+    source_url: str
+
+    def __post_init__(self) -> None:
+        if not self.forms or not self.forms <= _BOTH_FORMS:
+            raise ValueError("SizeThreshold.forms must be a non-empty set of FilingForm")
+        if self.at_least_usd_thousands <= 0 or self.cease_after_consecutive_quarters_below <= 0:
+            raise ValueError("SizeThreshold amounts must be positive")
+        if self.test_quarter_month not in (3, 6, 9, 12) or self.effective_from_quarter not in (
+            1,
+            2,
+            3,
+            4,
+        ):
+            raise ValueError("SizeThreshold test month / effective quarter out of range")
+
+
+@dataclass(frozen=True)
+class ItemizationThreshold:
+    """A component is itemized only when ``abs(amount)`` clears BOTH tests (strictly).
+
+    Encodes Schedule RI-E item 1: each component of RI 5.l "that is greater than
+    $100,000 and exceeds 7 percent of" RI 5.l. Net losses are tested on their absolute
+    value and reported with a minus sign. Applied to the calendar-YTD amounts of the
+    report date. Data only: the gating logic lives in the compute layer (M3).
+    """
+
+    greater_than_abs_usd_thousands: int  # 100 = $100,000
+    parent: str  # SourceField identifier of the total the share is taken of
+    greater_than_share_of_parent: Fraction  # 7/100
+    source_url: str
+
+    def __post_init__(self) -> None:
+        if self.greater_than_abs_usd_thousands <= 0:
+            raise ValueError("ItemizationThreshold amount must be positive")
+        if not 0 < self.greater_than_share_of_parent < 1:
+            raise ValueError("ItemizationThreshold share must be in (0, 1)")
+
+
+AvailabilityRule = SizeThreshold | ItemizationThreshold
+
+
 @dataclass(frozen=True)
 class SourceField:
     identifier: str
@@ -59,20 +138,36 @@ class SourceField:
     verification: Verification
     line_item_verified: bool
     todo: str = ""
-    # Empty: the field is reported by every filer of its source (structural absences,
-    # e.g. a foreign-office item on the FFIEC 041, are documented in the description).
-    # Non-empty: the field is CONDITIONAL. It is reported only when this condition holds,
+    # Empty text and no rule: the field is reported by every filer on the forms it exists
+    # on. With a rule: the field is CONDITIONAL. It is reported only when the rule holds,
     # so a missing value means "not reported", never zero. Any metric using it must
     # evaluate to null when the condition is unmet, never over a partial formula.
+    # ``availability_condition`` is the human-readable statement; ``availability_rule``
+    # is the machine-readable one every consumer must read thresholds from.
     availability_condition: str = ""
+    availability_rule: AvailabilityRule | None = None
+    # Call Report forms the field exists on. A field absent from a form is structurally
+    # missing there (a true zero for the institution, e.g. no foreign offices), which is
+    # different from CONDITIONAL. Empty for non-Call Report sources.
+    forms: frozenset[FilingForm] = frozenset()
 
     @property
     def is_conditional(self) -> bool:
-        return bool(self.availability_condition.strip())
+        return self.availability_rule is not None
 
     def __post_init__(self) -> None:
         if not isinstance(self.availability_condition, str):
             raise TypeError(f"{self.identifier}: availability_condition must be a str")
+        if bool(self.availability_condition.strip()) != (self.availability_rule is not None):
+            raise ValueError(
+                f"{self.identifier}: availability_condition text and availability_rule "
+                "must be given together"
+            )
+        if self.source is Source.CALL_REPORT:
+            if not self.forms or not self.forms <= _BOTH_FORMS:
+                raise ValueError(f"{self.identifier}: Call Report fields must declare forms")
+        elif self.forms:
+            raise ValueError(f"{self.identifier}: only Call Report fields carry forms")
         if not _SNAKE.match(self.identifier):
             raise ValueError(f"SourceField identifier must be snake_case: {self.identifier!r}")
         if not isinstance(self.source, Source):
@@ -142,6 +237,8 @@ def _cr(
     todo: str = "",
     url: str = _MDRM,
     condition: str = "",
+    rule: AvailabilityRule | None = None,
+    forms: frozenset[FilingForm] = _BOTH_FORMS,
 ) -> SourceField:
     if not line_ok:
         todo = f"{todo} {_LINE_TODO}".strip()
@@ -157,7 +254,17 @@ def _cr(
         line_item_verified=line_ok,
         todo=todo,
         availability_condition=condition,
+        availability_rule=rule,
+        forms=forms,
     )
+
+
+# FFIEC 031/041 General Instructions (September 2026), "Shifts in Reporting Status".
+_FDIC_GENINST = (
+    "https://www.fdic.gov/bank-financial-reports/"
+    "ffiec-031-and-041-general-instructions-september-2026.pdf"
+)
+_ONLY_031 = frozenset({FilingForm.FFIEC_031})
 
 
 _FIELDS: tuple[SourceField, ...] = (
@@ -200,6 +307,7 @@ _FIELDS: tuple[SourceField, ...] = (
         ("RCFN2200",),
         "Total deposits in foreign offices, Edge and Agreement subsidiaries, and IBFs "
         "(MDRM RCFN2200). Reported on FFIEC 031 only; absent (treat as 0) for 041 filers.",
+        forms=_ONLY_031,
     ),
     _cr(
         "cr_allowance_loans_leases",
@@ -309,6 +417,7 @@ _FIELDS: tuple[SourceField, ...] = (
         "Agreement subsidiaries, and IBFs (MDRM RCFN3404). FFIEC 031 only; 0 for 041 filers.",
         line_ok=True,
         url=_FDIC_RCK,
+        forms=_ONLY_031,
     ),
     _cr(
         "cr_avg_fed_funds_purchased_repos",
@@ -326,13 +435,25 @@ _FIELDS: tuple[SourceField, ...] = (
         "FFIEC 041 item 13; FFIEC 031 item 14",
         ("RCFD3355", "RCON3355"),
         "Quarterly average of the fully consolidated bank's other borrowed money (MDRM 3355). "
-        "On the FFIEC 041 this item is completed only by banks with $100 million or more in "
-        "total assets.",
+        "On the FFIEC 041 this item is completed only by banks meeting the $100 million "
+        "total-assets test (see availability_rule).",
         line_ok=True,
         url=_FDIC_RCK,
         condition=(
-            "FFIEC 041: completed only by institutions with $100 million or more in total "
-            "assets (RC-K instructions, note to 041 item 13). FFIEC 031: always completed."
+            "FFIEC 041: completed only when total assets in the June 30 report of the previous "
+            "calendar year were $100 million or more; reporting starts with the March report, "
+            "and once started continues until total assets are below $100 million for four "
+            "consecutive quarter-ends (General Instructions, Shifts in Reporting Status). "
+            "FFIEC 031: always completed."
+        ),
+        rule=SizeThreshold(
+            forms=frozenset({FilingForm.FFIEC_041}),
+            measure="cr_total_assets",
+            at_least_usd_thousands=100_000,
+            test_quarter_month=6,
+            effective_from_quarter=1,
+            cease_after_consecutive_quarters_below=4,
+            source_url=_FDIC_GENINST,
         ),
     ),
     # ---- Schedule RI: income statement (calendar year-to-date flows) -----------
@@ -442,6 +563,12 @@ _FIELDS: tuple[SourceField, ...] = (
         condition=(
             "Itemized in RI-E item 1.f only when abs(amount) is greater than $100,000 AND "
             "exceeds 7 percent of Schedule RI item 5.l (RI-E item 1 instructions)."
+        ),
+        rule=ItemizationThreshold(
+            greater_than_abs_usd_thousands=100,
+            parent="cr_other_noninterest_income",
+            greater_than_share_of_parent=Fraction(7, 100),
+            source_url=_FDIC_RIE,
         ),
     ),
     # ---- UBPR ------------------------------------------------------------------
@@ -581,6 +708,11 @@ def _index(fields: tuple[SourceField, ...]) -> MappingProxyType[str, SourceField
         if f.identifier in out:
             raise ValueError(f"duplicate SourceField identifier: {f.identifier}")
         out[f.identifier] = f
+    for f in fields:  # rules must point at declared fields
+        rule = f.availability_rule
+        ref = rule.measure if isinstance(rule, SizeThreshold) else getattr(rule, "parent", None)
+        if ref is not None and ref not in out:
+            raise ValueError(f"{f.identifier}: availability_rule references unknown {ref}")
     return MappingProxyType(out)
 
 
