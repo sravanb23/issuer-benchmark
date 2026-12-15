@@ -28,8 +28,11 @@ def _panel(peer_values: np.ndarray, target_value: float | None, target: int = 10
     return results_frame(values), one_group(ids), target
 
 
-def test_significance_has_exactly_three_states() -> None:
-    assert {d.name for d in Significance} == {"SIGNIFICANT", "NOT_SIGNIFICANT", "UNDERPOWERED"}
+def test_a_gated_metric_has_exactly_three_states() -> None:
+    """Three states for a gated metric; DESCRIPTOR (M6.2) is the marker for a metric that
+    never enters the gate."""
+    gated = {d.name for d in Significance} - {"DESCRIPTOR"}
+    assert gated == {"SIGNIFICANT", "NOT_SIGNIFICANT", "UNDERPOWERED"}
 
 
 # 1 --------------------------------------------------------------------------------------

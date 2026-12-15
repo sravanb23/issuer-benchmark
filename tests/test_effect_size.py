@@ -72,7 +72,8 @@ def test_the_four_cells_are_exhaustive_and_exclusive() -> None:
         "UNDERPOWERED",
     }
     gaps = [None, -np.inf, -2.0, -0.5, -0.49, 0.0, 0.3, 0.5, 3.0, np.inf]
-    for sig, g, floor in itertools.product(Significance, gaps, FLOORS):
+    gated = [s for s in Significance if s is not Significance.DESCRIPTOR]
+    for sig, g, floor in itertools.product(gated, gaps, FLOORS):
         if sig is Significance.SIGNIFICANT and g is None:
             continue  # a significant result always carries its gap
         cell = cell_of(sig, g, floor)

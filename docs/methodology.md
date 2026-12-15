@@ -668,6 +668,9 @@ BH is applied only to tested metrics. UNDERPOWERED stays underpowered under both
 
 ### What public data can support: the real quarter
 
+*Counts here gate every bank-level metric. Section 12 (M6.2) stops gating descriptors and
+restates them: 581 of 45,233 gated pairs underpowered (1.3%).*
+
 This is 2025-12-31, at the M5.1 peer groups (k = 21, smallest group 14).
 
 **Overall, 651 of the 66,748 institution–metric pairs with a value are underpowered: 1.0%.**
@@ -712,6 +715,9 @@ with them. Its protection matters for a bank with one or two marginal flags, whi
 spurious single finding it exists to remove.
 
 ## 11. Effect size, and a second peer definition for small clusters (M6.1)
+
+*Section 12 (M6.2) removes descriptors from the gate. The counts below include them and are
+superseded there.*
 
 Significance against a peer median is uninformative at both ends:
 
@@ -863,3 +869,109 @@ The two are always reported side by side; one is never substituted for the other
   permissive at the minimum of 20.
 * **The underpowered finding stays prominent** (section 10, and the README): 1.0% of pairs
   overall, but 100% for the 14 card specialists and 25 of 25 for `interchange_yield`.
+
+## 12. Descriptors are not gated (M6.2)
+
+**Rule.** A metric declared `higher_is_better = None` is a *descriptor*: it says what kind
+of bank this is, not how well it performs. JPMorgan Chase at 65 IQRs above its peer median on
+total assets is a statement that it is large, not a finding. Descriptors do not pass through
+the significance test or the materiality gate.
+
+The bank-level descriptors are:
+
+* `total_assets`;
+* `card_loans`;
+* `card_share_of_loans`;
+* `deposits_to_assets`;
+* `allowance_coverage`: a higher reserve is more conservative, but it also signals higher
+  expected losses.
+
+The two TCCP metrics are also descriptors, but they are not in the bank scorecards.
+
+No metric's `higher_is_better` was changed to make this work. None of the five looks
+mis-declared: the first four are the structural features the peer groups are built from, and
+the direction of `allowance_coverage` is ambiguous for the reason given in its own note.
+
+**What a descriptor gets instead:**
+
+* its value, the peer median, its percentile position (mid-rank, with a bootstrap rank
+  interval) and its quartile, with coverage;
+* no gap, no standardized gap, no interval, no p-value and no cell.
+
+**How the exclusion stays visible:**
+
+* The scorecard keeps a row for every descriptor, and every significance and cell column in
+  that row reads `DESCRIPTOR`. The descriptors are not dropped.
+* `GapResult.cell()` and `cell_of()` raise an error for a descriptor rather than return a
+  default.
+* A descriptor is never `UNDERPOWERED`, because it is never tested. The underpowered census
+  lists descriptor pairs with `gated = False`.
+* **Descriptors are outside the Benjamini–Hochberg family.** This has a visible side effect.
+  The descriptors' p-values are typically among the smallest in a family, and removing small
+  p-values lowers the step-up thresholds for the rest. So BH becomes slightly stricter on
+  the remaining metrics. That is why Capital One's kNN scorecard loses more than its
+  descriptors (below).
+
+### The real quarter, restated
+
+**Underpowered: 581 of 45,233 gated pairs (1.3%).** The other 21,515 pairs are descriptor
+pairs and are not gated. Before M6.2 the figure was 651 of 66,748 (1.0%). The 70 pairs that
+left are exactly the 5 descriptors of the 14 card-cluster banks. The rate rises because
+the denominator shrinks more than the count does.
+
+The concentration is unchanged:
+
+* every gated metric of every card-cluster bank: 15 of 15;
+* `interchange_yield`: 25 of 25.
+
+**Megabanks against their medoid cluster** (cluster 5, 137 banks). Material metrics are
+significant AND large. The counts are identical before and after BH at every floor. Each
+bank has 15 gated metrics, plus 5 descriptors reported descriptively.
+
+| Bank | Significant | Floor 0.25 | **Floor 0.5** | Floor 1.0 | M6.1 at 0.25 / 0.5 / 1.0 |
+|---|---|---|---|---|---|
+| JPMorgan Chase Bank NA | 12 | 11 | **7** | 2 | 16 / 12 / 7 |
+| Citibank NA | 11 | 7 | **4** | 1 | 12 / 8 / 5 |
+| Bank of America NA | 10 | 6 | **4** | 1 | 10 / 7 / 4 |
+
+**JPMorgan loses five entries, not three.** The three pure-scale entries go:
+
+* total assets;
+* card loans;
+* card share.
+
+So do two more descriptors, both of which had been material at every floor:
+
+* deposits / assets, in the 2nd percentile of its peers;
+* allowance coverage, in the 90th percentile.
+
+**JPMorgan's seven material metrics at floor 0.5:**
+
+| Metric | Gap | Gap / peer IQR |
+|---|---|---|
+| net interest margin | −0.42 pp | −0.61 |
+| card interest yield | +292 bp | +0.59 |
+| noninterest income / average assets | +107 bp | +1.55 |
+| total revenue yield | +62 bp | +0.63 |
+| provision / average assets | +20 bp | +1.06 |
+| assets per employee | +$4.8M | +0.55 |
+| return on assets | +24 bp | +0.51 |
+
+At floor 1.0 only two remain: noninterest income and provision.
+
+**Card specialists against kNN peers** (BH-adjusted, floor 0.5). Their medoid cluster leaves
+them underpowered on all 15 gated metrics.
+
+| Bank | Material | Significant but small | Not significant | M6.1 material |
+|---|---|---|---|---|
+| Synchrony Bank | 5 | 2 | 8 | 10 |
+| American Express NB | 10 | 1 | 4 | 12 |
+| Capital One NA | 1 | 0 | 14 | 3 |
+
+**Capital One:**
+
+* Before BH it has 1 material metric and 3 significant but small.
+* After BH it has 1 material metric (return on assets) and 0 significant but small.
+* The difference is the stricter BH family described above.
+
+The kNN distances are unchanged: the peer sets do not depend on the gate.
