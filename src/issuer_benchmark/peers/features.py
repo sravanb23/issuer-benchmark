@@ -43,6 +43,7 @@ from issuer_benchmark.metrics.dictionary import Metric
 
 __all__ = [
     "FEATURES",
+    "LOAN_MIX_FEATURE",
     "FeatureSet",
     "Scaler",
     "build_features",
@@ -55,6 +56,8 @@ FEATURES: dict[str, str] = {
     "card_share_of_loans": "portfolio concentration",
     "loans_to_assets": "portfolio concentration",
 }
+# Fifth feature (M5.1), added only when a loan mix is supplied.
+LOAN_MIX_FEATURE = ("loan_mix_hhi", "portfolio concentration")
 _FROM_METRICS = ("total_assets", "deposits_to_assets", "card_share_of_loans")
 
 
@@ -89,8 +92,16 @@ def standardize(features: pd.DataFrame) -> tuple[np.ndarray, Scaler]:
     return scaler.transform(features), scaler
 
 
-def build_features(bank_quarters: pd.DataFrame) -> FeatureSet:
-    """Features for one report date. Metrics come from the unchanged compute path."""
+def build_features(
+    bank_quarters: pd.DataFrame, *, loan_mix: pd.DataFrame | None = None
+) -> FeatureSet:
+    """Features for one report date. Metrics come from the unchanged compute path.
+
+    With ``loan_mix`` (sources.call_report.parse_loan_mix: gross loans by verified RC-C Part I
+    category, per RSSD ID) a fifth feature is added, ``loan_mix_hhi``: the Herfindahl index
+    of the category shares of gross loans, sum(share_i^2), from 1/17 (evenly spread) to 1
+    (a monoline). A bank with no loans has no loan mix and is excluded, never given a value.
+    """
     dates = bank_quarters["report_date"].unique()
     if len(dates) != 1:
         raise ValueError("peer features are built for exactly one report date")
@@ -115,6 +126,13 @@ def build_features(bank_quarters: pd.DataFrame) -> FeatureSet:
             },
             index=bank.index,
         )
+    columns = list(FEATURES)
+    if loan_mix is not None:
+        mix = loan_mix.reindex(bank.index).astype("float64")
+        gross = mix.sum(axis=1)
+        shares = mix.div(gross.where(gross > 0), axis=0)
+        frame["loan_mix_hhi"] = (shares**2).sum(axis=1, min_count=1).where(gross > 0)
+        columns.append("loan_mix_hhi")
     frame = frame.replace([np.inf, -np.inf], np.nan)
     missing = frame.isna()
     bad = missing.any(axis=1)
@@ -123,13 +141,13 @@ def build_features(bank_quarters: pd.DataFrame) -> FeatureSet:
             "rssd_id": frame.index[bad],
             "institution_name": bank.loc[bad, "institution_name"].to_numpy(),
             "missing_features": [
-                ", ".join(c for c in FEATURES if missing.at[i, c]) for i in frame.index[bad]
+                ", ".join(c for c in columns if missing.at[i, c]) for i in frame.index[bad]
             ],
         }
     )
     kept = frame[~bad]
     return FeatureSet(
-        features=kept[list(FEATURES)],
+        features=kept[columns],
         names=bank.loc[kept.index, "institution_name"],
         excluded=excluded.reset_index(drop=True),
         report_date=pd.Timestamp(dates[0]),

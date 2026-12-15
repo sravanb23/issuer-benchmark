@@ -28,6 +28,7 @@ from __future__ import annotations
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -35,12 +36,24 @@ import pandas as pd
 from issuer_benchmark.schema.keys import parse_report_date, parse_rssd
 from issuer_benchmark.sources.call_report import MissingFieldError, _read_table
 
+if TYPE_CHECKING:
+    from issuer_benchmark.peers.cluster import PeerGroups
+    from issuer_benchmark.peers.features import FeatureSet
+
 __all__ = [
     "UBPR_PEER_CODES",
+    "Agreement",
     "Validation",
     "adjusted_rand_index",
+    "DIAGNOSTIC_K",
+    "MIN_PEERS_FOR_BOOTSTRAP",
+    "agreement",
+    "bootstrap_k",
+    "cluster_at_ubpr_granularity",
     "compare_with_ubpr",
+    "diagnostic_curve",
     "load_ubpr_peer_groups",
+    "ubpr_granularity_k",
 ]
 
 UBPR_PEER_CODES = ("UBPRD164", "UBPRD186")
@@ -69,6 +82,59 @@ def adjusted_rand_index(a: np.ndarray, b: np.ndarray) -> float:
     if maximum == expected:  # both labelings trivial (all one group or all singletons)
         return 1.0
     return (index - expected) / (maximum - expected)
+
+
+def _contingency(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    a, b = np.asarray(a), np.asarray(b)
+    if a.shape != b.shape or a.ndim != 1:
+        raise ValueError("labelings must be 1-d and the same length")
+    _, ai = np.unique(a, return_inverse=True)
+    _, bi = np.unique(b, return_inverse=True)
+    table = np.zeros((len(np.unique(ai)), len(np.unique(bi))), dtype=np.float64)
+    np.add.at(table, (ai, bi), 1.0)
+    return table
+
+
+def _entropy(counts: np.ndarray) -> float:
+    p = counts[counts > 0] / counts.sum()
+    return float(-(p * np.log(p)).sum())
+
+
+@dataclass(frozen=True)
+class Agreement:
+    """Agreement of clusters with reference classes (here: UBPR peer groups).
+
+    ``homogeneity``: are clusters pure, i.e. does each cluster hold banks of one UBPR group?
+    ``completeness``: do UBPR groups survive intact, i.e. is each group inside one cluster?
+    ``nmi``: normalized mutual information with arithmetic-mean normalization, which equals
+    the V-measure (the harmonic mean of homogeneity and completeness). Rosenberg and
+    Hirschberg (2007). Unlike ARI, these do not collapse when the two partitions have very
+    different numbers of groups, and reading homogeneity against completeness says which
+    side is coarser.
+    """
+
+    ari: float
+    nmi: float
+    homogeneity: float
+    completeness: float
+
+
+def agreement(clusters: np.ndarray, classes: np.ndarray) -> Agreement:
+    table = _contingency(classes, clusters)  # rows: classes (UBPR), columns: clusters
+    n = table.sum()
+    h_class, h_cluster = _entropy(table.sum(axis=1)), _entropy(table.sum(axis=0))
+    nz = table > 0
+    outer = np.outer(table.sum(axis=1), table.sum(axis=0))
+    mi = float((table[nz] / n * np.log(table[nz] * n / outer[nz])).sum())
+    homogeneity = 1.0 if h_class == 0 else mi / h_class  # 1 - H(class|cluster) / H(class)
+    completeness = 1.0 if h_cluster == 0 else mi / h_cluster  # 1 - H(cluster|class) / H(cluster)
+    nmi = 0.0 if h_class + h_cluster == 0 else 2 * mi / (h_class + h_cluster)
+    return Agreement(
+        ari=adjusted_rand_index(clusters, classes),
+        nmi=nmi,
+        homogeneity=homogeneity,
+        completeness=completeness,
+    )
 
 
 def load_ubpr_peer_groups(path: Path | str, report_date: object) -> pd.Series:
@@ -135,3 +201,76 @@ def compare_with_ubpr(assignments: pd.DataFrame, ubpr: pd.Series) -> Validation:
         splits=splits,
         merges=merges,
     )
+
+
+# ---- diagnostics over k (M5.1) ------------------------------------------------------------
+DIAGNOSTIC_K = tuple(range(2, 31))
+
+# The M6 bootstrap needs peer groups large enough that a quartile is not a handful of banks:
+# with 30 institutions each tail quarter holds about 7-8, the smallest group size on which a
+# bootstrap interval for a quartile is more than a few repeated values. Stated once here.
+MIN_PEERS_FOR_BOOTSTRAP = 30
+
+
+def ubpr_granularity_k(ubpr: pd.Series, rssd_ids: object) -> int:
+    """Number of distinct UBPR peer groups among the clustered banks: the k at which a
+    comparison with UBPR is like-for-like."""
+    ids = pd.Index(list(rssd_ids))  # type: ignore[call-overload]
+    present = ubpr.reindex(ids)
+    if present.isna().any():
+        raise KeyError(f"{int(present.isna().sum())} clustered banks have no UBPR peer group")
+    return int(present.nunique())
+
+
+def bootstrap_k(curve: pd.DataFrame, minimum: int = MIN_PEERS_FOR_BOOTSTRAP) -> int | None:
+    """Largest k in the curve whose median peer group holds at least ``minimum`` banks; None
+    if no k qualifies. If every k qualifies, the rule does not bind inside the range."""
+    ok = curve.index[curve["median_size"] >= minimum]
+    return int(max(ok)) if len(ok) else None
+
+
+def diagnostic_curve(
+    fs: object, ubpr: pd.Series, *, k_range: tuple[int, ...] = DIAGNOSTIC_K, seed: int
+) -> tuple[pd.DataFrame, dict[int, np.ndarray]]:
+    """For every k: mean silhouette, ARI, NMI, homogeneity and completeness against UBPR,
+    and the median / smallest / largest cluster size. Nothing is selected here."""
+    from issuer_benchmark.peers.cluster import kmedoids, pairwise_distances, silhouette
+    from issuer_benchmark.peers.features import FeatureSet, standardize
+
+    assert isinstance(fs, FeatureSet)
+    z, _ = standardize(fs.features)
+    d = pairwise_distances(z)
+    ids = fs.features.index.to_numpy()
+    classes = ubpr.reindex(ids).to_numpy()
+    rows, labels = [], {}
+    for k in k_range:
+        r = kmedoids(d, k, seed, ids=ids)
+        sizes = np.bincount(r.labels, minlength=k)
+        g = agreement(r.labels, classes)
+        rows.append(
+            {
+                "k": k,
+                "silhouette": silhouette(d, r.labels),
+                "ari": g.ari,
+                "nmi": g.nmi,
+                "homogeneity": g.homogeneity,
+                "completeness": g.completeness,
+                "median_size": float(np.median(sizes)),
+                "min_size": int(np.min(sizes)),
+                "max_size": int(np.max(sizes)),
+            }
+        )
+        labels[k] = r.labels
+    return pd.DataFrame(rows).set_index("k"), labels
+
+
+def cluster_at_ubpr_granularity(fs: FeatureSet, ubpr: pd.Series, *, seed: int) -> PeerGroups:
+    """M5.1 selection rule: k = the number of UBPR peer groups among the clustered banks, so
+    the comparison with UBPR is like-for-like and the peer groups have the granularity
+    agency peer analysis uses. Replaces M5's highest-mean-silhouette rule, which on a
+    continuum (mean silhouette 0.19-0.27 at every k from 2 to 30) only picks the least-bad k.
+    """
+    from issuer_benchmark.peers.cluster import cluster_peers
+
+    k = ubpr_granularity_k(ubpr, fs.features.index)
+    return cluster_peers(fs, seed=seed, k_range=(k,))

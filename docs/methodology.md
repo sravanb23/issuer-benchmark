@@ -205,6 +205,8 @@ forced it:
 
 ## 8. Peer groups (M5)
 
+> **Superseded by section 9 (M5.1).** This section is kept as M5 reported it. M5.1 found that its single ARI of 0.049 measured the mismatch between 2 clusters and UBPR's 21 groups more than any disagreement about structure, and that the silhouette rule chose the least-bad k on a continuum. Section 9 replaces both.
+
 ### Design rule: structure, never outcomes
 
 Peer groups are built only from **structural** characteristics: scale, funding mix and
@@ -333,3 +335,234 @@ Separation with four structural features is weak. The next structural candidate 
 **Herfindahl index over the RC-C Part I loan categories**, which distinguishes a diversified
 lender from a monoline concentrated in something other than cards. It needs new RC-C
 category fields verified against MDRM and the FFIEC taxonomy, so it is a separate milestone.
+
+## 9. Peer groups, re-evaluated (M5.1; supersedes section 8)
+
+M5.1 does not retune M5. It corrects how the clustering is evaluated and how k is chosen,
+then tests one more structural feature. The features, the algorithm (deterministic PAM
+k-medoids), the seed (20261215) and the 4,303 included banks are unchanged.
+
+### Why the M5 statistic misled
+
+An ARI between a 2-cluster partition and UBPR's 21 peer groups is dominated by the
+difference in granularity. Two groups cannot match twenty-one, whatever they agree about.
+The 0.049 therefore said little about structure.
+
+M5.1 reports, at every k from 2 to 30:
+
+* **ARI**;
+* **normalized mutual information (NMI)**, arithmetic-mean normalized, which equals the
+  V-measure;
+* **homogeneity**: are our clusters pure with respect to UBPR groups?
+* **completeness**: do UBPR groups survive intact inside our clusters?
+* the **like-for-like ARI at matched granularity**, k = 21, the number of UBPR peer groups
+  among the clustered banks. T401, the trust companies, drops out entirely: none has loans.
+
+No k is chosen to maximize any of these measures.
+
+### Finding: US banks form a continuum on these features
+
+**Mean silhouette is 0.19–0.27 at every k from 2 to 30.** On Kaufman and Rousseeuw's scale
+that is "weak" at best, and mostly "no substantial structure". There is **no natural number
+of peer groups** in this data. Readers who have clustered bank balance sheets will recognize
+this: banks differ by degree along scale, funding and loan mix, not by kind. The exceptions
+are a few true specialists, the card cluster below.
+
+Consequently **silhouette is not a sound basis for choosing k here**. On a continuum it picks
+the least-bad partition, not a real structure. It is dropped as the selection rule.
+
+### Selection rule: k matches UBPR's granularity (k = 21)
+
+Two decision-relevant rules were considered:
+
+* **(a) Matched granularity: chosen.** k equals the number of UBPR peer groups among the
+  clustered banks: **21**. This makes the comparison with the agencies native, and gives
+  peer groups the granularity that supervisory peer analysis already uses
+  (`peers.validate.cluster_at_ubpr_granularity`).
+* **(b) Bootstrap size: not chosen.** This is the largest k whose median peer group holds at
+  least 30 banks, the minimum for an M6 bootstrap of quartiles: with 30 banks, each quarter
+  of the distribution has about 7–8 banks. **This rule does not bind anywhere in 2–30**: the
+  median peer group still holds 156 banks at k = 30 (four features). Inside the range it
+  would just pick the range maximum, so it cannot discriminate.
+
+  What it would have given: k = 30 (the edge of the range), with median group size 156 and
+  smallest group 7. It is the M6-relevant constraint, and k = 21 satisfies it comfortably:
+  median group 205, smallest group 14, the card cluster.
+
+### Diagnostics over k: four features against five
+
+Both feature sets cover the same 4,303 banks. Bold marks the selected k.
+
+| k | silhouette 4 / 5 | ARI 4 / 5 | NMI 4 / 5 | homogeneity 4 / 5 | completeness 4 / 5 | median size 4 / 5 | smallest 4 / 5 |
+|---|---|---|---|---|---|---|---|
+| 2 | 0.268 / 0.221 | 0.049 / 0.037 | 0.115 / 0.102 | 0.076 / 0.068 | 0.230 / 0.211 | 2151.5 / 2151.5 | 1765 / 1546 |
+| 3 | 0.236 / 0.237 | 0.168 / 0.079 | 0.293 / 0.145 | 0.224 / 0.107 | 0.422 / 0.224 | 1385 / 1387 | 1132 / 590 |
+| 4 | 0.237 / 0.189 | 0.156 / 0.172 | 0.252 / 0.268 | 0.210 / 0.221 | 0.316 / 0.339 | 1024 / 1086 | 759 / 577 |
+| 5 | 0.192 / 0.199 | 0.135 / 0.160 | 0.243 / 0.249 | 0.215 / 0.217 | 0.278 / 0.293 | 785 / 803 | 634 / 309 |
+| 6 | 0.186 / 0.156 | 0.187 / 0.146 | 0.308 / 0.253 | 0.289 / 0.233 | 0.331 / 0.277 | 717 / 691.5 | 577 / 330 |
+| 7 | 0.209 / 0.140 | 0.188 / 0.156 | 0.313 / 0.293 | 0.294 / 0.285 | 0.334 / 0.303 | 695 / 640 | 14 / 396 |
+| 8 | 0.205 / 0.154 | 0.169 / 0.157 | 0.323 / 0.298 | 0.314 / 0.290 | 0.333 / 0.306 | 607.5 / 592 | 14 / 14 |
+| 9 | 0.215 / 0.158 | 0.160 / 0.154 | 0.312 / 0.292 | 0.313 / 0.292 | 0.311 / 0.293 | 567 / 440 | 14 / 14 |
+| 10 | 0.209 / 0.159 | 0.142 / 0.177 | 0.302 / 0.319 | 0.311 / 0.328 | 0.293 / 0.311 | 490 / 491.5 | 14 / 14 |
+| 11 | 0.199 / 0.163 | 0.190 / 0.142 | 0.348 / 0.292 | 0.367 / 0.308 | 0.331 / 0.279 | 428 / 428 | 14 / 14 |
+| 12 | 0.199 / 0.166 | 0.173 / 0.139 | 0.339 / 0.295 | 0.366 / 0.316 | 0.316 / 0.277 | 413.5 / 376 | 14 / 11 |
+| 13 | 0.192 / 0.163 | 0.165 / 0.150 | 0.332 / 0.307 | 0.366 / 0.334 | 0.305 / 0.283 | 363 / 344 | 14 / 11 |
+| 14 | 0.196 / 0.157 | 0.159 / 0.129 | 0.337 / 0.294 | 0.376 / 0.327 | 0.305 / 0.267 | 329.5 / 316 | 14 / 11 |
+| 15 | 0.201 / 0.152 | 0.150 / 0.132 | 0.343 / 0.304 | 0.389 / 0.344 | 0.306 / 0.272 | 282 / 309 | 14 / 11 |
+| 16 | 0.206 / 0.151 | 0.140 / 0.134 | 0.338 / 0.310 | 0.386 / 0.355 | 0.300 / 0.276 | 293 / 296 | 14 / 11 |
+| 17 | 0.205 / 0.148 | 0.138 / 0.116 | 0.346 / 0.313 | 0.404 / 0.363 | 0.302 / 0.274 | 288 / 264 | 14 / 11 |
+| 18 | 0.207 / 0.144 | 0.126 / 0.118 | 0.329 / 0.312 | 0.387 / 0.368 | 0.286 / 0.271 | 263 / 255 | 14 / 11 |
+| 19 | 0.208 / 0.154 | 0.133 / 0.125 | 0.345 / 0.316 | 0.411 / 0.376 | 0.297 / 0.272 | 230 / 230 | 14 / 11 |
+| 20 | 0.202 / 0.160 | 0.144 / 0.123 | 0.358 / 0.327 | 0.432 / 0.394 | 0.306 / 0.279 | 234 / 208.5 | 14 / 11 |
+| **21** | 0.202 / 0.157 | 0.129 / 0.125 | 0.355 / 0.328 | 0.432 / 0.399 | 0.301 / 0.279 | 205 / 180 | 14 / 11 |
+| 22 | 0.202 / 0.148 | 0.118 / 0.104 | 0.347 / 0.321 | 0.428 / 0.394 | 0.292 / 0.271 | 209.5 / 202.5 | 14 / 11 |
+| 23 | 0.193 / 0.155 | 0.139 / 0.106 | 0.371 / 0.325 | 0.461 / 0.403 | 0.310 / 0.272 | 182 / 199 | 14 / 11 |
+| 24 | 0.208 / 0.158 | 0.123 / 0.106 | 0.348 / 0.326 | 0.431 / 0.404 | 0.291 / 0.273 | 186 / 184.5 | 7 / 7 |
+| 25 | 0.196 / 0.155 | 0.121 / 0.105 | 0.356 / 0.326 | 0.447 / 0.410 | 0.296 / 0.270 | 176 / 183 | 7 / 11 |
+| 26 | 0.201 / 0.151 | 0.108 / 0.103 | 0.347 / 0.325 | 0.440 / 0.412 | 0.287 / 0.268 | 172.5 / 180 | 7 / 7 |
+| 27 | 0.206 / 0.158 | 0.100 / 0.103 | 0.341 / 0.326 | 0.435 / 0.415 | 0.281 / 0.269 | 162 / 161 | 7 / 7 |
+| 28 | 0.199 / 0.152 | 0.108 / 0.104 | 0.357 / 0.327 | 0.459 / 0.419 | 0.292 / 0.268 | 176.5 / 157.5 | 7 / 7 |
+| 29 | 0.204 / 0.153 | 0.116 / 0.100 | 0.362 / 0.324 | 0.467 / 0.418 | 0.295 / 0.265 | 150 / 141 | 7 / 7 |
+| 30 | 0.205 / 0.152 | 0.116 / 0.101 | 0.366 / 0.334 | 0.475 / 0.435 | 0.297 / 0.272 | 155.5 / 157 | 7 / 7 |
+
+Reading the four-feature curve:
+
+* **ARI** is 0.10–0.19 for every k ≥ 3: it does not rise with k.
+* **NMI** settles at 0.31–0.37 from k = 6 on.
+* **Homogeneity rises steadily** (0.08 → 0.47) while **completeness stays flat**
+  (0.28–0.42). Finer clusters become purer with respect to UBPR groups, but UBPR groups never
+  survive intact inside them. Our clusters cut across UBPR's size bands on loan intensity and
+  funding.
+
+**At k = 21 (four features): ARI 0.129, NMI 0.355, homogeneity 0.432, completeness 0.301.**
+
+### Result at k = 21 (four features)
+
+Cluster sizes run from 14 to 329 (median 205). The medoid is the bank at each cluster's centre:
+
+| Cluster | Size | Medoid (UBPR group) | Most common UBPR group (share) |
+|---|---|---|---|
+| 0 | 163 | First Federal Savings Bank of Washington (S104) | C6 (38%) |
+| 1 | 295 | Bank of Sun Prairie (C5) | C5 (64%) |
+| 2 | 196 | Haskell National Bank (C7) | C7 (41%) |
+| 3 | 159 | First Fed Bank (C4) | C4 (38%) |
+| 4 | 329 | First National Bank (C3) | C3 (47%) |
+| 5 | 137 | Hancock Whitney Bank (C2) | C2 (72%); holds all 27 C1 banks |
+| 6 | 329 | Crossbridge Community Bank (S103) | C6 (61%) |
+| 7 | 200 | Villa Grove State Bank (C7) | C7 (43%) |
+| 8 | 291 | Community Savings Bank (S102) | C5 (76%) |
+| 9 | 262 | North Brookfield Savings Bank (C5) | C5 (64%) |
+| 10 | 275 | McClain Bank (C6) | C6 (56%) |
+| 11 | 143 | North Shore Trust and Savings (S103) | C5 (28%) |
+| 12 | 205 | First State Bank of Healy (C6) | C6 (63%) |
+| 13 | 247 | Citizens State Bank Norwood Young America (C6) | C6 (68%) |
+| 14 | 119 | NATBANK, National Association (C6) | C6 (21%) |
+| 15 | 157 | Edison National Bank (C5) | C5 (49%) |
+| **16** | **14** | **Merrick Bank (X201): the card cluster** | X201 (50%) |
+| 17 | 206 | Citizens First Bank (C5) | C5 (43%) |
+| 18 | 26 | BTG Pactual Bank, National Association (C5) | C5 (15%); low deposit and low loan funding |
+| 19 | 317 | Pacific Valley Bank (C5) | C5 (70%) |
+| 20 | 233 | Pegasus Bank (C4) | C4 (64%) |
+
+**How the two groupings compare:**
+
+* **Where they agree.** UBPR's largest bank groups survive: all of C1 (over $100 billion) and
+  88% of C2 sit in cluster 5. All three credit-card groups X201–X203 sit in one cluster.
+* **Where they don't.** The middle of the size distribution does not survive. C5, C6, S102
+  and S103, which hold 2,664 banks, are each spread across 13–16 clusters, with at most 21%
+  in any one.
+  * Within a size band, our clusters separate banks by loan intensity (loans/assets from
+    0.35 to 0.82 across cluster medians) and by funding (deposits/assets from 0.39 to 0.90).
+    UBPR averages these together.
+  * Savings banks and de novo banks scatter because nothing in the features encodes charter
+    or age, by design.
+
+### The card cluster: where our method and the agencies' agree, and where ours adds banks
+
+One cluster holds **all 10** of UBPR's credit card specialty banks and four more banks, 14 in
+all, with **Merrick Bank** as medoid. It is the same 14 banks at k = 7, k = 9 and k = 21: a
+stable result, not an artifact of one k.
+
+| Bank | UBPR group | Card loans / loans | Loans / assets | Total assets |
+|---|---|---|---|---|
+| Credit One Bank NA | X202 | 100% | 87% | $2.0B |
+| Comenity Bank | X201 | 100% | 87% | $7.8B |
+| Barclays Bank Delaware | X201 | 97.8% | 77% | $47.6B |
+| TD Bank USA NA | **C2** | 97.7% | **28%** | $34.6B |
+| Comenity Capital Bank | X201 | 96.7% | 86% | $13.6B |
+| Synchrony Bank | X201 | 92.5% | 89% | $112.1B |
+| Merrick Bank (medoid) | X201 | 70.5% | 96% | $9.3B |
+| American Express NB | X201 | 66.7% | 81% | $211.3B |
+| TCM Bank NA | X203 | 64.0% | 80% | $0.4B |
+| Capital One NA | X201 | 56.3% | 69% | $658.5B |
+| Stride Bank NA | X202 | 53.1% | 85% | $4.9B |
+| USAA FSB | **S101** | **40.6%** | 42% | $108.0B |
+| Varo Bank NA | **C6** | **40.2%** | 25% | $0.4B |
+| 1st Financial Bank USA | **C4** | **37.4%** | 71% | $1.4B |
+
+UBPR classes a bank as a credit card specialty bank only if card loans exceed 50% of its
+loans **and** its loans plus securitized and sold cards exceed 50% of its assets (Technical
+Information, p. 12). The four banks we add miss one of those cut-offs:
+
+* **TD Bank USA.** Card loans are 97.7% of its loans, a card monoline by any measure, but its
+  loans are only 28% of assets. It evidently fails UBPR's second test (securitized and sold
+  cards are not loaded here), so UBPR places it among $10–100 billion commercial banks (C2).
+* **USAA FSB, Varo Bank and 1st Financial Bank USA** hold 37–41% of loans in cards, below
+  UBPR's 50% bar. UBPR groups them by size and charter: savings bank S101, commercial C6 and
+  commercial C4.
+
+**The two methods agree on every bank UBPR calls a card specialist.** Ours adds banks where
+card lending is the dominant business but falls on the wrong side of a fixed cut-off. That is
+the purpose of clustering on portfolio concentration rather than applying thresholds.
+
+### The fifth feature: RC-C loan-mix Herfindahl. Tested, not kept.
+
+**The feature.** `loan_mix_hhi` = Σ sᵢ², where sᵢ is each RC-C Part I category's share of
+gross loans. It runs from 1/17 (evenly spread) to 1 (a monoline).
+
+**The 16 categories.** They are declared in `schema.fields.LOAN_CATEGORIES`, per form. Each
+category carries its RC-C line item and its codes, with the FFIEC CDR XBRL taxonomy (v293,
+2025-12-31) and MDRM as sources. They are:
+
+* real estate, five categories: construction and land (1.a), farmland (1.b), 1–4 family (1.c),
+  multifamily (1.d) and nonfarm nonresidential (1.e);
+* depository institutions (2);
+* agricultural (3);
+* C&I (4);
+* consumer, four categories: credit cards (6.a), other revolving (6.b), auto (6.c) and other
+  consumer (6.d);
+* foreign governments (7, FFIEC 031 only);
+* states and political subdivisions (8);
+* other loans (9);
+* leases (10).
+
+**Codes by form.** The forms itemize differently. For example, C&I is RCON1766 on the 041 and
+051 but RCFD1763 + RCFD1764 on the 031, and depository loans and leases are single totals on
+the 041 and 051 but sub-items on the 031. Each category is therefore the declared per-form sum.
+
+**FFIEC 031 real estate.** 29 of the 80 FFIEC 031 filers report only the column A real-estate
+total (RCFD1410). For them, real estate is split with the domestic column B sub-items, and
+the remainder is a seventeenth category, `re_foreign_offices`, which is positive for 4 banks.
+The FFIEC instruction deciding which variant a filer uses was not located.
+
+**Verification.** The categories partition total loans for **every one of the 4,394 filers**:
+Σ categories − unearned income (RC-C 11) = total loans (RC-C 12) exactly. The parser enforces
+this for every filer.
+
+**Result.** On the identical diagnostics in the table above, the fifth feature **does not
+improve separation**:
+
+| Measure | Five beats four at | Mean difference (five − four) |
+|---|---|---|
+| silhouette | 2 of 29 k | −0.044 |
+| ARI | 4 of 29 k | −0.015 |
+| NMI | 3 of 29 k | −0.030 |
+| homogeneity | 3 of 29 k | −0.034 |
+| completeness | 3 of 29 k | −0.029 |
+
+At k = 21 the five-feature run gives ARI 0.125, NMI 0.328, homogeneity 0.399 and completeness
+0.279. Its card cluster tightens to 11 banks: the 10 UBPR card banks plus TD Bank USA. It drops
+USAA, Varo and 1st Financial, whose card books sit inside more diversified loan mixes.
+
+**The project keeps four features.** The fifth did not earn its place. Its code and verified
+fields remain, so the comparison is reproducible (`scripts/peer_diagnostics.py --features five`).

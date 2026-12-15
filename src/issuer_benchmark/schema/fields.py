@@ -30,6 +30,12 @@ from types import MappingProxyType
 
 __all__ = [
     "FIELDS",
+    "LOAN_CATEGORIES",
+    "LOAN_TOTAL",
+    "LOAN_UNEARNED_INCOME",
+    "RE_FOREIGN_OFFICES",
+    "RE_TOTAL_031",
+    "LoanCategory",
     "AnnualSizeTest",
     "AvailabilityRule",
     "Condition",
@@ -867,3 +873,210 @@ def _index(fields: tuple[SourceField, ...]) -> MappingProxyType[str, SourceField
 
 
 FIELDS: MappingProxyType[str, SourceField] = _index(_FIELDS)
+
+
+# ---- RC-C Part I loan categories (M5.1: loan-mix Herfindahl for peer grouping) ------------
+@dataclass(frozen=True)
+class LoanCategory:
+    """One RC-C Part I loan category, as the sum of the listed codes on each form.
+
+    The forms itemize RC-C Part I at different depths (e.g. C&I is RCON1766 on the FFIEC
+    041 and 051 but RCFD1763 + RCFD1764 on the 031), so a category is declared per form.
+    On the FFIEC 031 the consolidated column A is used, matching cr_total_loans_and_leases
+    (RCFD2122). Real-estate categories carry ``codes_031_total_only``: in the 2025-12-31 file,
+    29 of the 80 FFIEC 031 filers report the column A real-estate total RCFD1410 and leave
+    the column A sub-items blank (the other 51 do the reverse; no filer reports both). For
+    those 29, real estate is split with the domestic column B sub-items, and the rest of
+    RCFD1410 is the category ``re_foreign_offices``. The FFIEC instruction that decides which
+    variant a filer uses was not located; the handling is verified by the identity below.
+
+    Verification: every code is in MDRM (current row; caption checked) and in the FFIEC CDR
+    XBRL taxonomy (v293, 2025-12-31) reference linkbase at the line and column given. The
+    categories partition total loans: for every filer at 2025-12-31 (4,394 of 4,394)
+    sum(categories) - unearned income (RC-C 11) == total loans (RC-C 12), exactly.
+    """
+
+    identifier: str
+    line_item: str
+    codes: MappingProxyType[FilingForm, tuple[str, ...]]
+    description: str
+    verified_url: str
+    codes_031_total_only: tuple[str, ...] | None = None
+
+
+def _cat(
+    identifier: str,
+    line_item: str,
+    f031: tuple[str, ...],
+    f041: tuple[str, ...],
+    f051: tuple[str, ...],
+    description: str,
+    total_only_031: tuple[str, ...] | None = None,
+) -> LoanCategory:
+    return LoanCategory(
+        identifier=identifier,
+        line_item=line_item,
+        codes=MappingProxyType(
+            {FilingForm.FFIEC_031: f031, FilingForm.FFIEC_041: f041, FilingForm.FFIEC_051: f051}
+        ),
+        description=description,
+        verified_url=_TAXONOMY,
+        codes_031_total_only=total_only_031,
+    )
+
+
+LOAN_CATEGORIES: tuple[LoanCategory, ...] = (
+    _cat(
+        "re_construction",
+        "item 1.a.(1)-(2)",
+        ("RCFDF158", "RCFDF159"),
+        ("RCONF158", "RCONF159"),
+        ("RCONF158", "RCONF159"),
+        "Construction, land development and other land loans: 1-4 family residential "
+        "construction (F158) and other construction and land (F159).",
+        ("RCONF158", "RCONF159"),
+    ),
+    _cat(
+        "re_farmland",
+        "item 1.b",
+        ("RCFD1420",),
+        ("RCON1420",),
+        ("RCON1420",),
+        "Loans secured by farmland (1420).",
+        ("RCON1420",),
+    ),
+    _cat(
+        "re_1to4_family",
+        "item 1.c.(1)-(2)(b)",
+        ("RCFD1797", "RCFD5367", "RCFD5368"),
+        ("RCON1797", "RCON5367", "RCON5368"),
+        ("RCON1797", "RCON5367", "RCON5368"),
+        "Loans secured by 1-4 family residential properties: revolving open-end (1797), "
+        "closed-end first liens (5367) and junior liens (5368).",
+        ("RCON1797", "RCON5367", "RCON5368"),
+    ),
+    _cat(
+        "re_multifamily",
+        "item 1.d",
+        ("RCFD1460",),
+        ("RCON1460",),
+        ("RCON1460",),
+        "Loans secured by multifamily (5 or more) residential properties (1460).",
+        ("RCON1460",),
+    ),
+    _cat(
+        "re_nonfarm_nonresidential",
+        "item 1.e.(1)-(2)",
+        ("RCFDF160", "RCFDF161"),
+        ("RCONF160", "RCONF161"),
+        ("RCONF160", "RCONF161"),
+        "Loans secured by owner-occupied (F160) and other (F161) nonfarm nonresidential "
+        "properties.",
+        ("RCONF160", "RCONF161"),
+    ),
+    _cat(
+        "depository_institutions",
+        "FFIEC 031 items 2.a.(1), 2.a.(2), 2.b, 2.c.(1), 2.c.(2); FFIEC 041 and 051 item 2",
+        ("RCFDB532", "RCFDB533", "RCFDB534", "RCFDB536", "RCFDB537"),
+        ("RCON1288",),
+        ("RCON1288",),
+        "Loans to depository institutions and acceptances of other banks.",
+    ),
+    _cat(
+        "agricultural",
+        "item 3",
+        ("RCFD1590",),
+        ("RCON1590",),
+        ("RCON1590",),
+        "Loans to finance agricultural production and other loans to farmers (1590).",
+    ),
+    _cat(
+        "commercial_industrial",
+        "FFIEC 031 items 4.a-4.b; FFIEC 041 and 051 item 4",
+        ("RCFD1763", "RCFD1764"),
+        ("RCON1766",),
+        ("RCON1766",),
+        "Commercial and industrial loans (031: to U.S. 1763 and non-U.S. 1764 addressees).",
+    ),
+    _cat(
+        "credit_card",
+        "item 6.a",
+        ("RCFDB538",),
+        ("RCONB538",),
+        ("RCONB538",),
+        "Consumer loans: credit cards (B538).",
+    ),
+    _cat(
+        "other_revolving",
+        "item 6.b",
+        ("RCFDB539",),
+        ("RCONB539",),
+        ("RCONB539",),
+        "Consumer loans: other revolving credit plans (B539).",
+    ),
+    _cat(
+        "auto",
+        "item 6.c",
+        ("RCFDK137",),
+        ("RCONK137",),
+        ("RCONK137",),
+        "Consumer loans: automobile loans (K137).",
+    ),
+    _cat(
+        "other_consumer",
+        "item 6.d",
+        ("RCFDK207",),
+        ("RCONK207",),
+        ("RCONK207",),
+        "Consumer loans: other consumer loans (K207).",
+    ),
+    _cat(
+        "foreign_governments",
+        "FFIEC 031 item 7 (not on the FFIEC 041 or 051)",
+        ("RCFD2081",),
+        (),
+        (),
+        "Loans to foreign governments and official institutions (2081).",
+    ),
+    _cat(
+        "states_political_subdivisions",
+        "item 8",
+        ("RCFD2107",),
+        ("RCON2107",),
+        ("RCON2107",),
+        "Obligations (other than securities and leases) of states and political "
+        "subdivisions in the U.S. (2107).",
+    ),
+    _cat(
+        "other_loans",
+        "FFIEC 031 items 9.a, 9.b.(1), 9.b.(2); FFIEC 041 and 051 items 9.a, 9.b",
+        ("RCFDJ454", "RCFD1545", "RCFDJ451"),
+        ("RCONJ454", "RCONJ464"),
+        ("RCONJ454", "RCONJ464"),
+        "Loans to nondepository financial institutions (J454) and all other loans (031: "
+        "loans for purchasing or carrying securities 1545 and all other J451; 041/051: J464).",
+    ),
+    _cat(
+        "leases",
+        "FFIEC 031 items 10.a-10.b; FFIEC 041 and 051 item 10",
+        ("RCFDF162", "RCFDF163"),
+        ("RCON2165",),
+        ("RCON2165",),
+        "Lease financing receivables (031: to individuals F162 and all other F163).",
+    ),
+)
+# For FFIEC 031 filers reporting only the column A real-estate total: RCFD1410 (item 1,
+# column A) minus the domestic column B real-estate sub-items is real estate in foreign
+# offices (zero for 25 of the 29 such filers at 2025-12-31).
+RE_TOTAL_031 = "RCFD1410"
+RE_FOREIGN_OFFICES = "re_foreign_offices"
+LOAN_UNEARNED_INCOME = {
+    FilingForm.FFIEC_031: "RCFD2123",
+    FilingForm.FFIEC_041: "RCON2123",
+    FilingForm.FFIEC_051: "RCON2123",
+}
+LOAN_TOTAL = {
+    FilingForm.FFIEC_031: "RCFD2122",
+    FilingForm.FFIEC_041: "RCON2122",
+    FilingForm.FFIEC_051: "RCON2122",
+}
