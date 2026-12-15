@@ -48,7 +48,19 @@ explainable one. ``compare`` takes any explicit peer set; ``peers.knn`` builds t
 nearest-neighbour one, used alongside the cluster, never instead of it.
 
 MULTIPLE COMPARISONS. Benjamini-Hochberg at q = 0.05 within each institution's scorecard
-(one peer definition at a time). Raw and adjusted results are both reported; **the narrative
+(one peer definition at a time).
+
+THE FAMILY IS DECLARED, NOT INCIDENTAL (M7 step 0). The correction runs over
+``GATED_FAMILY``: every bank-level dictionary metric with a declared direction, fixed in
+code, for one institution, one period and one peer definition. A family member that is
+UNDERPOWERED or has no value for that institution is absent from the set, never counted
+as a non-rejection. So the denominator m is the number of family members actually tested,
+and it can only differ between institutions through coverage, which is reported
+(``bh_family_tested``). What a caller asks to see never changes it: ``scorecard`` always
+evaluates the whole family and only then selects the requested rows, and ``scorecard_from``
+refuses a result set that omits a family member or tests a metric outside the family.
+
+Raw and adjusted results are both reported; **the narrative
 uses the BH-adjusted significance inside the gate**, because a scorecard is read as a set.
 """
 
@@ -76,6 +88,7 @@ __all__ = [
     "DEFAULT_FLOOR",
     "FDR_Q",
     "FLOORS",
+    "GATED_FAMILY",
     "MIN_CONTRIBUTORS",
     "Cell",
     "GapResult",
@@ -109,6 +122,12 @@ class Significance(Enum):
     DESCRIPTOR = "higher_is_better is None: reported descriptively, never gated"
 
 
+def _gated_family() -> tuple[str, ...]:
+    return tuple(
+        m for m, d in METRICS.items() if d.higher_is_better is not None and d.source.name != "TCCP"
+    )
+
+
 def is_descriptor(metric: str) -> bool:
     """True for a dictionary metric whose direction is declared not meaningful. A metric
     outside the dictionary has no declaration and is gated."""
@@ -123,6 +142,10 @@ class Cell(Enum):
     SIGNIFICANT_BUT_SMALL = "interval excludes 0 but |gap| / peer IQR < floor: real, trivial"
     NOT_SIGNIFICANT = "interval includes 0"
     UNDERPOWERED = f"fewer than {MIN_CONTRIBUTORS} contributing peers: not tested"
+
+
+# The Benjamini-Hochberg family, fixed in code: bank-level metrics with a declared direction.
+GATED_FAMILY: tuple[str, ...] = _gated_family()
 
 
 def cell_of(significance: Significance, standardized_gap: float | None, floor: float) -> Cell:
@@ -342,6 +365,7 @@ def benjamini_hochberg(p_values: np.ndarray, q: float = FDR_Q) -> tuple[np.ndarr
 def scorecard_from(
     gap_results: list[tuple[str, GapResult | str]],
     *,
+    family: tuple[str, ...] = GATED_FAMILY,
     floors: tuple[float, ...] = FLOORS,
     q: float = FDR_Q,
 ) -> pd.DataFrame:
@@ -350,7 +374,15 @@ def scorecard_from(
     gate at every floor, raw and after BH. The BH family is the metrics tested here.
 
     A descriptor gets a row with value, peer median, rank and quartile, and DESCRIPTOR in
-    every significance and cell column: excluded from the gate, visibly."""
+    every significance and cell column: excluded from the gate, visibly.
+
+    The BH family is ``family`` (default ``GATED_FAMILY``). Every member must be present in
+    ``gap_results``; a tested metric outside it is an error. The denominator is the number
+    of members tested here (``bh_family_tested``)."""
+    present = [m for m, _ in gap_results]
+    missing = [m for m in family if m not in present]
+    if missing:
+        raise ValueError(f"family members not evaluated: {missing}; m would be incidental")
     rows: list[dict[str, object]] = []
     for metric, r in gap_results:
         if isinstance(r, str):
@@ -390,6 +422,10 @@ def scorecard_from(
     tested = out["significance_raw"].isin(
         [Significance.SIGNIFICANT.name, Significance.NOT_SIGNIFICANT.name]
     )
+    outside = out.loc[tested & ~out["metric"].isin(family), "metric"].tolist()
+    if outside:
+        raise ValueError(f"gated metrics outside the declared family: {outside}")
+    out["bh_family_tested"] = int(tested.sum())
     out["p_adjusted"] = np.nan
     out["significance_bh"] = out["significance_raw"]
     if tested.any():
@@ -419,18 +455,25 @@ def scorecard(
     *,
     seed: int,
     resamples: int = DEFAULT_RESAMPLES,
+    family: tuple[str, ...] = GATED_FAMILY,
     q: float = FDR_Q,
     floors: tuple[float, ...] = FLOORS,
 ) -> pd.DataFrame:
-    """One institution's scorecard against its medoid-cluster peers."""
-    return scorecard_from(
+    """One institution's scorecard against its medoid-cluster peers: the rows for
+    ``metrics``, with BH computed over the whole declared ``family`` whichever rows are
+    requested."""
+    evaluated = list(dict.fromkeys([*family, *metrics]))
+    card = scorecard_from(
         [
             (m, gap_test(results, groups, rssd_id, m, report_date, seed=seed, resamples=resamples))
-            for m in metrics
+            for m in evaluated
         ],
+        family=family,
         floors=floors,
         q=q,
     )
+    card = card.set_index("metric").loc[list(metrics)].reset_index()
+    return card
 
 
 def underpowered_census(

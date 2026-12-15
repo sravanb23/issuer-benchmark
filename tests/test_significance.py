@@ -153,17 +153,14 @@ def test_scorecard_reports_raw_and_adjusted_decisions() -> None:
     )
     results = pd.concat(frames, ignore_index=True)
     groups = one_group([target, *peers])
-    card = scorecard(
-        results, groups, target, DATE, [f"m{k}" for k in range(22)] + ["small"], seed=3
-    )
+    fam = (*[f"m{k}" for k in range(22)], "small")
+    card = scorecard(results, groups, target, DATE, list(fam), seed=3, family=fam)
     raw = (card["significance_raw"] == "SIGNIFICANT").sum()
     adj = (card["significance_bh"] == "SIGNIFICANT").sum()
     assert adj <= raw
     small = card.set_index("metric").loc["small"]
     assert small["significance_raw"] == small["significance_bh"] == "UNDERPOWERED"
-    again = scorecard(
-        results, groups, target, DATE, [f"m{k}" for k in range(22)] + ["small"], seed=3
-    )
+    again = scorecard(results, groups, target, DATE, list(fam), seed=3, family=fam)
     pd.testing.assert_frame_equal(card, again)
 
 

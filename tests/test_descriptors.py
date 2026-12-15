@@ -50,7 +50,15 @@ def _far_out_panel(metrics: list[str]) -> tuple[pd.DataFrame, pd.Series, int]:
 
 def test_no_descriptor_produces_a_verdict_on_synthetic_data() -> None:
     results, groups, target = _far_out_panel(DESCRIPTORS + ["return_on_assets"])
-    card = scorecard(results, groups, target, DATE, DESCRIPTORS + ["return_on_assets"], seed=3)
+    card = scorecard(
+        results,
+        groups,
+        target,
+        DATE,
+        DESCRIPTORS + ["return_on_assets"],
+        seed=3,
+        family=("return_on_assets",),
+    )
     card = card.set_index("metric")
     gate_cols = ["significance_raw", "significance_bh"] + [
         f"cell_{k}_{f:g}" for f in FLOORS for k in ("raw", "bh")
