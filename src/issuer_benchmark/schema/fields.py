@@ -12,9 +12,10 @@ quantity was verified. Two separate claims are tracked:
 ``line_item_verified``
     Whether the printed schedule line number (e.g. "item 6.a") was confirmed. The
     MDRM dictionary verifies codes, captions and schedules but usually does not
-    print line numbers. Line numbers are verified against the FFIEC Call Report
-    instructions where those have been read (Schedules RC-K and RI-E so far); the
-    rest are recorded as the best available reference and flagged, with a TODO.
+    print line numbers. Every Call Report line number is verified against the FFIEC
+    CDR XBRL taxonomy for the 2025-12-31 report date (v293), whose reference linkbase
+    assigns each MDRM code its schedule, line and column on the FFIEC 031, 041 and 051
+    separately. Where the forms number an item differently, each form's line is given.
 
 Nothing in this module is computed. It is declarations only.
 """
@@ -63,13 +64,17 @@ class Verification(Enum):
 
 
 class FilingForm(Enum):
-    """Call Report form. Several fields exist on only one of them."""
+    """Call Report form (CDR 'Financial Institution Filing Type'). Several fields exist on
+    only some of them."""
 
     FFIEC_031 = "FFIEC 031"  # banks with domestic and foreign offices (or >= $100B)
     FFIEC_041 = "FFIEC 041"  # banks with domestic offices only
+    # Streamlined report for banks with domestic offices only and total assets under $5B.
+    # 3,327 of the 4,394 filers at 2025-12-31 (CDR bulk Panel of Reporters, filing type 051).
+    FFIEC_051 = "FFIEC 051"
 
 
-_BOTH_FORMS = frozenset(FilingForm)
+_ALL_FORMS = frozenset(FilingForm)
 
 
 class Operator(Enum):
@@ -133,7 +138,7 @@ class Condition:
     def __post_init__(self) -> None:
         if not isinstance(self.operator, Operator) or not isinstance(self.unit, ThresholdUnit):
             raise TypeError("Condition.operator / unit must be Operator / ThresholdUnit")
-        if not self.forms or not self.forms <= _BOTH_FORMS:
+        if not self.forms or not self.forms <= _ALL_FORMS:
             raise ValueError("Condition.forms must be a non-empty set of FilingForm")
         if self.unit is ThresholdUnit.USD_THOUSANDS:
             if not isinstance(self.value, int) or self.value < 0 or self.of_field is not None:
@@ -223,7 +228,7 @@ def render_rule(rule: AvailabilityRule) -> str:
     joined = " AND ".join(parts)
     lead = "BOTH " if len(parts) == 2 else ("ALL of " if len(parts) > 2 else "")
     text = f"Reported only when {lead}{joined}."
-    unconstrained = _BOTH_FORMS - rule.forms
+    unconstrained = _ALL_FORMS - rule.forms
     if unconstrained:
         text += f" Always reported on {_forms_text(frozenset(unconstrained))}."
     return f"{text} Source: {rule.source_title}."
@@ -274,11 +279,11 @@ class SourceField:
         ):
             raise TypeError(f"{self.identifier}: availability_rule must be an AvailabilityRule")
         if self.source is Source.CALL_REPORT:
-            if not self.forms or not self.forms <= _BOTH_FORMS:
+            if not self.forms or not self.forms <= _ALL_FORMS:
                 raise ValueError(f"{self.identifier}: Call Report fields must declare forms")
         elif self.forms:
             raise ValueError(f"{self.identifier}: only Call Report fields carry forms")
-        if self.zero_where_not_on_form and self.forms == _BOTH_FORMS:
+        if self.zero_where_not_on_form and self.forms == _ALL_FORMS:
             raise ValueError(f"{self.identifier}: zero_where_not_on_form needs a form subset")
         if not _SNAKE.match(self.identifier):
             raise ValueError(f"SourceField identifier must be snake_case: {self.identifier!r}")
@@ -327,10 +332,19 @@ _TCCP_DICT = (
     "terms-credit-card-plans-survey/data-dictionary/"
 )
 
-_LINE_TODO = (
-    "Confirm the printed line number against the current FFIEC 031/041 report form; "
-    "the form could not be retrieved in M1 (MDRM confirms code, caption and schedule only)."
-)
+_LINE_TODO = "Confirm the printed line number against the FFIEC report form."
+
+# FFIEC CDR Call Report XBRL taxonomy, report date 2025-12-31 (version v293), one per form
+# (FFIEC 031, 041 and 051), downloaded from the CDR bulk-data page 2026-12-14. Its
+# reference linkbase (call-report0XX-2025-12-31-v293-ref.xml) states, for every MDRM code,
+# the schedule, line and column it is reported on. This is the source for every line
+# number below unless another URL is given. Codes and captions remain verified in MDRM.
+_TAXONOMY = "https://cdr.ffiec.gov/public/PWS/DownloadBulkData.aspx"
+# FFIEC 051 instructions, hosted by the FDIC: General Instructions (as of September 2026),
+# Schedule RC-K and Schedule RI-E (as of December 2024). Read 2026-12-14.
+_FDIC_051_GENINST = "https://www.fdic.gov/bank-financial-reports/051-926generalinst-final.pdf"
+_FDIC_051_RCK = "https://www.fdic.gov/media/177891"
+_FDIC_051_RIE = "https://www.fdic.gov/media/177941"
 
 _V = Verification.VERIFIED
 _U = Verification.UNVERIFIED
@@ -344,13 +358,14 @@ def _cr(
     codes: tuple[str, ...],
     description: str,
     *,
-    line_ok: bool = False,
+    line_ok: bool = True,
     verification: Verification = _V,
     todo: str = "",
-    url: str = _MDRM,
+    url: str = _TAXONOMY,
     rule: AvailabilityRule | None = None,
-    forms: frozenset[FilingForm] = _BOTH_FORMS,
+    forms: frozenset[FilingForm] = _ALL_FORMS,
     zero_off_form: bool = False,
+    sentinels: tuple[float, ...] = (),
 ) -> SourceField:
     if not line_ok:
         todo = f"{todo} {_LINE_TODO}".strip()
@@ -368,6 +383,7 @@ def _cr(
         availability_rule=rule,
         forms=forms,
         zero_where_not_on_form=zero_off_form,
+        missing_sentinels=sentinels,
     )
 
 
@@ -386,31 +402,31 @@ _FIELDS: tuple[SourceField, ...] = (
         "Schedule RC",
         "item 12",
         ("RCFD2170", "RCON2170"),
-        "Total assets (MDRM 2170 'TOTAL ASSETS'). RCFD on FFIEC 031, RCON on FFIEC 041.",
-        line_ok=True,  # RC-K item 9 instructions: 'Total assets,' on Schedule RC, item 12
-        url=_FDIC_RCK,
+        "Total assets (MDRM 2170 'TOTAL ASSETS'). RCFD on FFIEC 031, RCON on 041 and 051.",
     ),
     _cr(
         "cr_total_loans_and_leases",
         "Schedule RC-C Part I",
-        "item 12",
+        "item 12 (031: column A consolidated, column B domestic; 041: column B; 051: column A)",
         ("RCFD2122", "RCON2122"),
-        "Total loans and leases, net of unearned income (MDRM 2122). RCFD on 031, RCON on 041.",
+        "Total loans and leases, net of unearned income (MDRM 2122). RCFD on 031, RCON on 041 "
+        "and 051.",
     ),
     _cr(
         "cr_card_loans",
         "Schedule RC-C Part I",
         "item 6.a",
         ("RCFDB538", "RCONB538"),
-        "Consumer loans: credit cards (MDRM B538). RCFD on 031 (consolidated), RCON on 041.",
-        line_ok=True,  # MDRM descriptions of B514/B561/B575 cite 'RC-C part I item 6.a; B538'
+        "Consumer loans: credit cards (MDRM B538). RCFD on 031 (consolidated), RCON on 041 "
+        "and 051.",
     ),
     _cr(
         "cr_deposits_domestic",
         "Schedule RC",
         "item 13.a",
         ("RCON2200",),
-        "Total deposits (MDRM 2200). In domestic offices on FFIEC 031; all deposits on 041.",
+        "Total deposits (MDRM 2200). In domestic offices on FFIEC 031; all deposits on 041 "
+        "and 051.",
     ),
     _cr(
         "cr_deposits_foreign",
@@ -418,7 +434,9 @@ _FIELDS: tuple[SourceField, ...] = (
         "item 13.b",
         ("RCFN2200",),
         "Total deposits in foreign offices, Edge and Agreement subsidiaries, and IBFs "
-        "(MDRM RCFN2200). Reported on FFIEC 031 only; absent (treat as 0) for 041 filers.",
+        "(MDRM RCFN2200). Exists on FFIEC 031 only; absent (treat as 0) for 041 and 051 "
+        "filers. A 031 filer without foreign offices leaves it blank (see "
+        "sources.call_report for how that blank is resolved).",
         forms=_ONLY_031,
         zero_off_form=True,
     ),
@@ -429,8 +447,7 @@ _FIELDS: tuple[SourceField, ...] = (
         ("RCFD3123", "RCON3123"),
         "Allowance for credit losses on loans and leases (MDRM 3123, caption still "
         "'ALLOWANCE FOR LOAN AND LEASE LOSSES'; ASU 2016-13 effective for all filers by "
-        "2023-12-31). RCFD on 031, RCON on 041.",
-        line_ok=True,  # MDRM description of RIAD4230 cites 'Schedule RC; item 4.c.; 3123'
+        "2023-12-31). RCFD on 031, RCON on 041 and 051.",
     ),
     # ---- Schedule RC-N: past due and nonaccrual ---------------------------------
     _cr(
@@ -464,19 +481,17 @@ _FIELDS: tuple[SourceField, ...] = (
         "Schedule RC-K",
         "item 9",
         ("RCFD3368", "RCON3368"),
-        "Quarterly average of total assets (MDRM 3368). RCFD on 031, RCON on 041.",
-        line_ok=True,
+        "Quarterly average of total assets (MDRM 3368). RCFD on 031, RCON on 041 and 051.",
         url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_card_loans",
         "Schedule RC-K",
-        "FFIEC 041 item 6.d.(1); FFIEC 031 item 6.a.(5)(a)",
+        "FFIEC 041 and 051 item 6.d.(1); FFIEC 031 item 6.a.(5)(a)",
         ("RCONB561",),
         "Quarterly average of credit card loans in domestic offices (MDRM RCONB561), as "
         "defined for Schedule RC-C, part I, item 6.a, column B. No RCFD variant exists: this "
-        "average is domestic-offices only on both forms.",
-        line_ok=True,
+        "average is domestic-offices only on every form.",
         url=_FDIC_RCK,
     ),
     _cr(
@@ -487,7 +502,6 @@ _FIELDS: tuple[SourceField, ...] = (
         "Quarterly average of interest-bearing transaction accounts in domestic offices "
         "(interest-bearing demand, NOW, ATS, telephone and preauthorized transfer accounts) "
         "(MDRM RCON3485).",
-        line_ok=True,
         url=_FDIC_RCK,
     ),
     _cr(
@@ -496,7 +510,6 @@ _FIELDS: tuple[SourceField, ...] = (
         "item 11.a",
         ("RCONB563",),
         "Quarterly average of savings deposits incl. MMDAs, domestic offices (MDRM RCONB563).",
-        line_ok=True,
         url=_FDIC_RCK,
     ),
     _cr(
@@ -507,7 +520,6 @@ _FIELDS: tuple[SourceField, ...] = (
         "Quarterly average of time deposits of $250,000 or less, domestic offices, as defined "
         "for RC-E (part I) Memorandum items 2.b and 2.c (MDRM RCONHK16, from 2017-03-31). "
         "This is the RC-K average, not an RC-E balance.",
-        line_ok=True,
         url=_FDIC_RCK,
     ),
     _cr(
@@ -518,17 +530,17 @@ _FIELDS: tuple[SourceField, ...] = (
         "Quarterly average of time deposits of more than $250,000, domestic offices, as "
         "defined for RC-E (part I) Memorandum item 2.d (MDRM RCONHK17, from 2017-03-31). This "
         "is the RC-K average, not the RC-E balance (which is RCON J474).",
-        line_ok=True,
         url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_ib_deposits_foreign",
         "Schedule RC-K",
-        "FFIEC 031 item 12 (not on FFIEC 041)",
+        "FFIEC 031 item 12 (not on FFIEC 041 or 051)",
         ("RCFN3404",),
         "Quarterly average of interest-bearing deposits in foreign offices, Edge and "
-        "Agreement subsidiaries, and IBFs (MDRM RCFN3404). FFIEC 031 only; 0 for 041 filers.",
-        line_ok=True,
+        "Agreement subsidiaries, and IBFs (MDRM RCFN3404). FFIEC 031 only; 0 for 041 and 051 "
+        "filers. A 031 filer without foreign offices leaves it blank (see "
+        "sources.call_report).",
         url=_FDIC_RCK,
         forms=_ONLY_031,
         zero_off_form=True,
@@ -536,22 +548,20 @@ _FIELDS: tuple[SourceField, ...] = (
     _cr(
         "cr_avg_fed_funds_purchased_repos",
         "Schedule RC-K",
-        "FFIEC 041 item 12; FFIEC 031 item 13",
+        "FFIEC 041 and 051 item 12; FFIEC 031 item 13",
         ("RCFD3353", "RCON3353"),
         "Quarterly average of federal funds purchased and securities sold under agreements "
         "to repurchase (MDRM 3353).",
-        line_ok=True,
         url=_FDIC_RCK,
     ),
     _cr(
         "cr_avg_other_borrowed_money",
         "Schedule RC-K",
-        "FFIEC 041 item 13; FFIEC 031 item 14",
+        "FFIEC 041 and 051 item 13; FFIEC 031 item 14",
         ("RCFD3355", "RCON3355"),
         "Quarterly average of the fully consolidated bank's other borrowed money (MDRM 3355). "
-        "On the FFIEC 041 this item is completed only by banks meeting a total-assets size "
-        "test (see availability_rule).",
-        line_ok=True,
+        "On the FFIEC 041 and 051 this item is completed only by banks meeting a total-assets "
+        "size test (see availability_rule).",
         url=_FDIC_RCK,
         rule=AvailabilityRule(
             conditions=(
@@ -560,7 +570,7 @@ _FIELDS: tuple[SourceField, ...] = (
                     operator=Operator.GE,
                     value=100_000,
                     unit=ThresholdUnit.USD_THOUSANDS,
-                    forms=frozenset({FilingForm.FFIEC_041}),
+                    forms=frozenset({FilingForm.FFIEC_041, FilingForm.FFIEC_051}),
                     timing=AnnualSizeTest(
                         test_quarter_month=6,
                         effective_from_quarter=1,
@@ -568,7 +578,9 @@ _FIELDS: tuple[SourceField, ...] = (
                     ),
                 ),
             ),
-            source_title="FFIEC 031/041 General Instructions, Shifts in Reporting Status",
+            source_title=(
+                "FFIEC 031/041 and FFIEC 051 General Instructions, Shifts in Reporting Status"
+            ),
             source_url=_FDIC_GENINST,
         ),
     ),
@@ -576,11 +588,11 @@ _FIELDS: tuple[SourceField, ...] = (
     _cr(
         "cr_interest_income_card_loans",
         "Schedule RI",
-        "item 1.a, credit-card sub-item of loans to individuals",
+        "FFIEC 041 and 051 item 1.a.(3)(a); FFIEC 031 item 1.a.(1)(d)(1)",
         ("RIADB485",),
-        "Interest and fee income on credit card loans in domestic offices, calendar YTD "
-        "(MDRM RIADB485).",
-        todo="Sub-item numbering differs between FFIEC 031 and 041.",
+        "Interest and fee income on credit card loans, calendar YTD (MDRM RIADB485). On the "
+        "FFIEC 031 the line sits under 1.a.(1), 'loans in domestic offices', so it excludes "
+        "foreign-office card interest; on the 041 and 051 every office is domestic.",
     ),
     _cr(
         "cr_total_interest_expense",
@@ -612,7 +624,6 @@ _FIELDS: tuple[SourceField, ...] = (
         "Other noninterest income, calendar YTD (MDRM B497). Interchange fees are folded "
         "into this item; RI-E item 1 itemizes components above the disclosure threshold. "
         "MDRM's B497 description states a superseded 1-percent threshold: do not use it.",
-        line_ok=True,  # RI-E item 1 instructions: 'Schedule RI, item 5.l, Other noninterest income'
         url=_FDIC_RIE,
     ),
     _cr(
@@ -654,14 +665,14 @@ _FIELDS: tuple[SourceField, ...] = (
     _cr(
         "cr_card_chargeoffs",
         "Schedule RI-B Part I",
-        "credit cards line, column A",
+        "item 5.a (credit cards), column A",
         ("RIADB514",),
         "Charge-offs on credit card loans, calendar YTD (MDRM B514).",
     ),
     _cr(
         "cr_card_recoveries",
         "Schedule RI-B Part I",
-        "credit cards line, column B",
+        "item 5.a (credit cards), column B",
         ("RIADB515",),
         "Recoveries on credit card loans, calendar YTD (MDRM B515).",
     ),
@@ -673,9 +684,17 @@ _FIELDS: tuple[SourceField, ...] = (
         "Bank card and credit card interchange fees, calendar YTD (MDRM F555, from "
         "2008-03-31). Itemized only above the RI-E disclosure threshold; may be negative "
         "(net losses are reported with a minus sign); includes debit ('bank card') "
-        "interchange as well as credit card interchange.",
-        line_ok=True,
+        "interchange as well as credit card interchange. On the FFIEC 051, RI-E items 1 and "
+        "2 are collected annually, in the December report only (FFIEC 051 General "
+        "Instructions); in other quarters a 051 filer reports nothing here. "
+        "A stored 0 means 'not itemized', never a disclosed amount: 0 can never meet the "
+        "absolute-amount condition of availability_rule, so it is never a required "
+        "disclosure, and the CDR bulk "
+        "file writes 0 into every RI-E item 1 line a 051 filer did not itemize (at "
+        "2025-12-31 all ten item-1 lines are non-null for all 3,327 051 filers, and 1,564 "
+        "of the 1,607 zeros in this line sit beside a non-zero RI item 5.l).",
         url=_FDIC_RIE,
+        sentinels=(0.0,),
         rule=AvailabilityRule(
             conditions=(
                 Condition(
@@ -683,7 +702,7 @@ _FIELDS: tuple[SourceField, ...] = (
                     operator=Operator.GT,
                     value=100,
                     unit=ThresholdUnit.USD_THOUSANDS,
-                    forms=_BOTH_FORMS,
+                    forms=_ALL_FORMS,
                     absolute=True,
                 ),
                 Condition(
@@ -692,11 +711,11 @@ _FIELDS: tuple[SourceField, ...] = (
                     value=Fraction(7, 100),
                     unit=ThresholdUnit.SHARE_OF_FIELD,
                     of_field="cr_other_noninterest_income",
-                    forms=_BOTH_FORMS,
+                    forms=_ALL_FORMS,
                     absolute=True,
                 ),
             ),
-            source_title="FFIEC 031/041 Schedule RI-E instructions, item 1",
+            source_title=("FFIEC 031/041 and FFIEC 051 Schedule RI-E instructions, item 1"),
             source_url=_FDIC_RIE,
         ),
     ),
@@ -788,18 +807,18 @@ _FIELDS: tuple[SourceField, ...] = (
         verified_url=_TCCP_DATA,
         verification=_U,
         todo=(
-            "TODO 1 (meaning): leading hypothesis is that 'Purchase APR median' is the APR "
-            "offered to one credit-score tier (a 'median' tier), not a statistical median "
-            "across the product's balance tiers. Evidence for: the 999 sentinel appears in this "
-            "column (26 rows) and in the tier columns, but never in 'min' or 'max', so it "
-            "behaves like an entered tier field. Evidence still to reconcile: in the 2025-12-31 "
-            "workbook it sits between 'min' and 'max' (not between tier columns), lies within "
-            "[min, max] in all 599 clean rows, and equals one of the no score/poor/good/great "
-            "APRs in only 166 of them. M4 resolves this against the real workbook and CFPB's "
-            "submission instructions. "
-            "TODO 2 (sentinel): CFPB instructs issuers to enter 999 for credit-tier fields to "
-            "which a product is not offered. 999 is a sentinel, appearing in the release file "
-            "as 9.99, and must be scrubbed to missing, never averaged or medianed."
+            "TODO 1 (meaning, still undocumented by CFPB): what 'Purchase APR median' is a "
+            "median OF. Resolved in M4 against the 2025-12-31 workbook: it is NOT computed "
+            "from the four credit-score tier columns. It is present for all 229 products "
+            "whose APR does not vary by credit tier, which have no tier APRs at all; among "
+            "tiered products it equals the median of the tier APRs in only 107 of 370. It "
+            "lies within the product's own [min, max] in all 599 rows without a sentinel, so "
+            "it is an issuer-reported point inside the product's APR range (accounts, offers "
+            "or the disclosed range: unknown). CFPB's data dictionary defines only a single "
+            "'Purchase APR'; the survey user guide link returned 404 (checked 2026-12-14). "
+            "TODO 2 (sentinel): 999 is the issuer-entered 'not offered to this credit tier' "
+            "value; it appears as 9.99 in this column (26 rows) and the tier columns, never in "
+            "min or max. It is scrubbed to missing, never averaged or medianed."
         ),
         line_item_verified=True,
         # 999 as entered; 9.99 as it appears in the 2025-12-31 release (stored as a fraction).

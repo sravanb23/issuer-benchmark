@@ -1,0 +1,86 @@
+{
+  "built_from": {
+    "call_report": {
+      "source": "call_report",
+      "report_date": "2025-12-31",
+      "retrieved_at": "2026-12-14T23:25:59+00:00",
+      "origin": "https://cdr.ffiec.gov/public/PWS/DownloadBulkData.aspx [ReportingSeriesSinglePeriod 12/31/2025]",
+      "filename": "FFIEC CDR Call Bulk All Schedules 12312025.zip",
+      "sha256": "0ed48bb99d2320882bf17bc36ce9e69bb6c856b3b8375a5352068fb030749995",
+      "size": 6408672
+    },
+    "ubpr": {
+      "source": "ubpr",
+      "report_date": "2025-12-31",
+      "retrieved_at": "2026-12-14T23:26:05+00:00",
+      "origin": "https://cdr.ffiec.gov/public/PWS/DownloadBulkData.aspx [PerformanceReportingSeriesFourPeriods 2025]",
+      "filename": "FFIEC CDR Bulk All UBPR Ratios 2025.zip",
+      "sha256": "2f930d9372a6e0190f0f93dbed21261095ce6589bb953713773d9af044139fd0",
+      "size": 64205641
+    },
+    "tccp": {
+      "source": "tccp",
+      "report_date": "2025-12-31",
+      "retrieved_at": "2026-12-14T07:19:28+00:00",
+      "origin": "manual:https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.xlsx (via web-fetch tool)",
+      "filename": "tccp.xlsx",
+      "sha256": "44a418a8e520f58150f818890c8e05d4ef02497e6808ad9e274e691d6255db1a",
+      "size": 516356
+    },
+    "nic_relationships": {
+      "source": "nic_relationships",
+      "report_date": "2025-12-31",
+      "retrieved_at": "2026-12-14T22:56:55+00:00",
+      "origin": "manual:https://www.ffiec.gov/npw/FinancialReport/DataDownload (Relationships CSV, downloaded in a browser by the user)",
+      "filename": "CSV_RELATIONSHIPS.zip",
+      "sha256": "e475b2db197e41391b880b28687f54262eca7fc69b9d181c62f303db1bd1c4d7",
+      "size": 4786287
+    },
+    "y9c": {
+      "source": "y9c",
+      "report_date": "2025-12-31",
+      "retrieved_at": "2026-12-14T23:41:07+00:00",
+      "origin": "manual:https://www.ffiec.gov/npw/FinancialReport/DataDownload (FR Y-9C 2025-12-31, downloaded in a browser by the user)",
+      "filename": "BHCF20251231.ZIP",
+      "sha256": "a2a17d8cd659d68c1df2893b2a52a9c77284b07018699e4d7dfd4e0bb662cc9f",
+      "size": 1474222
+    }
+  },
+  "sample_banks": {
+    "112837": "Capital One NA: largest card book; has foreign offices",
+    "208459": "first RI-E filer with a bare LF in text",
+    "238737": "TerraBank NA: interchange stored as 0 (CDR zero-fill); no controlling parent",
+    "460350": "First Security Bank: other borrowed money blank (size test)",
+    "476810": "Citibank NA: negative interchange (net of rewards)",
+    "485559": "First Horizon Bank: interchange disclosed",
+    "643340": "Eastern Michigan Bank: UBPR efficiency ratio blank",
+    "732178": "Grand Savings Bank: negative card interest income",
+    "852218": "JPMorgan Chase Bank NA: foreign offices",
+    "936462": "Mechanics Bank: jointly controlled holding company",
+    "1216022": "Synchrony Bank: card specialist; blank RCFN items resolved to structural 0",
+    "1394676": "American Express NB: RCFN2200 reported 0, RCFN3404 blank",
+    "2736291": "Popular Bank: interchange not itemized (blank) with card balances",
+    "3284070": "Ally Bank: blank RCFN items",
+    "3353154": "BMO Harris Central NA: negative total noninterest expense",
+    "3547131": "FineMark National Bank & Trust: interchange disclosed, no card loans",
+    "4457536": "Thrivent Bank: other borrowed money blank on the 051"
+  },
+  "tccp_rows": [
+    0,
+    13,
+    15,
+    16,
+    38,
+    70,
+    86,
+    89,
+    222,
+    223,
+    328,
+    329,
+    345,
+    565,
+    566
+  ],
+  "y9c_file": "BHCF20251231.ZIP"
+}

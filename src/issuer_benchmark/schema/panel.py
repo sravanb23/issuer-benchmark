@@ -13,9 +13,11 @@ The validator checks structure, not economics: exact columns (so nothing else, s
 as a generator's ground truth, can leak in), keys, dtypes, form scope, nullability,
 sign and a few balance-sheet orderings that every real filing satisfies. Missingness
 follows the dictionary: a field absent from a filer's form must be null; a
-CONDITIONAL field may be null wherever its rule can apply; everything else is
-required. Whether a CONDITIONAL null is *correct* is not judged here. That is
-disclosure logic, owned by the compute layer.
+CONDITIONAL field may be null wherever its rule can apply; every other Call Report
+field is required. UBPR ratios may be null: FFIEC leaves a ratio blank when it is
+undefined (at 2025-12-31 one bank's efficiency ratio is blank beside a 0.0 margin).
+Whether a CONDITIONAL null is *correct* is not judged here. That is disclosure logic,
+owned by the compute layer.
 """
 
 from __future__ import annotations
@@ -75,6 +77,11 @@ NEGATIVE_ALLOWED: frozenset[str] = frozenset(
         "cr_other_noninterest_income",
         "cr_total_noninterest_income",
         "cr_interchange_fees",  # RI-E: net losses are reported with a minus sign
+        # Observed in real filings at 2025-12-31 (one bank each), i.e. legitimately reported
+        # negatives, e.g. reversals exceeding the year's accruals: a $1.0B savings bank with
+        # -$17k card interest income and an $8M national bank with -$41k noninterest expense.
+        "cr_interest_income_card_loans",
+        "cr_total_noninterest_expense",
         "ubpr_net_interest_margin",
         "ubpr_efficiency_ratio",
     }
@@ -164,8 +171,6 @@ def validate_bank_quarters(df: pd.DataFrame) -> None:
             frac = values.dropna() % 1
             if (frac != 0).any():
                 problems.append(f"{ident} must be whole USD thousands / whole counts")
-        elif col.isna().any():
-            problems.append(f"{ident} has nulls")
         if ident not in NEGATIVE_ALLOWED and (values.dropna() < 0).any():
             problems.append(f"{ident} has negative values")
 
@@ -190,9 +195,8 @@ def validate_tccp_products(df: pd.DataFrame) -> None:
     for name in ("tccp_institution_name", "tccp_product_name"):
         if df[name].isna().any():
             problems.append(f"{name} has nulls")
-    key = ["tccp_institution_name", "tccp_product_name", "tccp_report_date"]
-    if df[key].duplicated().any():
-        problems.append("(institution, product, report date) is not unique")
+    # (institution, product name, report date) is NOT a key: the CFPB release lists
+    # same-named product variants (different fees or APRs) as separate rows.
     for name in ("tccp_purchase_apr_median", "tccp_annual_fee"):
         if not pd.api.types.is_numeric_dtype(df[name]):
             problems.append(f"{name} must be numeric, got {df[name].dtype}")

@@ -334,14 +334,14 @@ def test_unverified_set_is_exactly_the_known_open_items() -> None:
     ("identifier", "line_item"),
     [
         ("cr_avg_total_assets", "item 9"),
-        ("cr_avg_card_loans", "FFIEC 041 item 6.d.(1); FFIEC 031 item 6.a.(5)(a)"),
+        ("cr_avg_card_loans", "FFIEC 041 and 051 item 6.d.(1); FFIEC 031 item 6.a.(5)(a)"),
         ("cr_avg_ib_transaction_accounts", "item 10"),
         ("cr_avg_savings_deposits", "item 11.a"),
         ("cr_avg_time_deposits_le_250k", "item 11.b"),
         ("cr_avg_time_deposits_gt_250k", "item 11.c"),
-        ("cr_avg_ib_deposits_foreign", "FFIEC 031 item 12 (not on FFIEC 041)"),
-        ("cr_avg_fed_funds_purchased_repos", "FFIEC 041 item 12; FFIEC 031 item 13"),
-        ("cr_avg_other_borrowed_money", "FFIEC 041 item 13; FFIEC 031 item 14"),
+        ("cr_avg_ib_deposits_foreign", "FFIEC 031 item 12 (not on FFIEC 041 or 051)"),
+        ("cr_avg_fed_funds_purchased_repos", "FFIEC 041 and 051 item 12; FFIEC 031 item 13"),
+        ("cr_avg_other_borrowed_money", "FFIEC 041 and 051 item 13; FFIEC 031 item 14"),
     ],
 )
 def test_rc_k_line_numbers_match_the_ffiec_instructions(identifier: str, line_item: str) -> None:
@@ -365,6 +365,7 @@ def test_interchange_notes_carry_the_net_loss_rule_and_reject_mdrm_threshold() -
 def test_tccp_median_apr_todos_cover_meaning_and_999_sentinel() -> None:
     todo = FIELDS["tccp_purchase_apr_median"].todo
     assert "TODO 1" in todo and "credit-score tier" in todo
+    assert "NOT computed" in todo and "undocumented" in todo  # M4 finding
     assert "TODO 2" in todo and "999" in todo and "never averaged" in todo
 
 
@@ -493,7 +494,9 @@ def test_other_borrowed_money_rule_is_one_explicit_condition() -> None:
     (c,) = rule.conditions
     assert c.subject == "cr_total_assets" and c.subject in FIELDS
     assert (c.operator, c.value, c.unit) == (Operator.GE, 100_000, ThresholdUnit.USD_THOUSANDS)
-    assert c.forms == frozenset({FilingForm.FFIEC_041}) and not c.absolute
+    # FFIEC 051 General Instructions, Shifts in Reporting Status, item (1): same test.
+    assert c.forms == frozenset({FilingForm.FFIEC_041, FilingForm.FFIEC_051})
+    assert not c.absolute
     assert c.timing == AnnualSizeTest(
         test_quarter_month=6, effective_from_quarter=1, cease_after_consecutive_quarters_below=4
     )
