@@ -115,7 +115,10 @@ def test_scorecard_reports_every_cell_at_every_floor_raw_and_after_bh() -> None:
         )
     frames.append(results_frame({target: 1.0, **dict.fromkeys(peers[:5], 0.0)}, "few"))
     results = pd.concat(frames, ignore_index=True)
-    card = scorecard(results, one_group([target, *peers]), target, DATE, [*offsets, "few"], seed=2)
+    family = (*offsets, "few")
+    card = scorecard(
+        results, one_group([target, *peers]), target, DATE, list(family), seed=2, family=family
+    )
     card = card.set_index("metric")
     for f in FLOORS:
         for kind in ("raw", "bh"):

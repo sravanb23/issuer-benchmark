@@ -975,3 +975,47 @@ them underpowered on all 15 gated metrics.
 * The difference is the stricter BH family described above.
 
 The kNN distances are unchanged: the peer sets do not depend on the gate.
+
+## 13. Decompositions (M7)
+
+### Step 0: the multiple-comparison family is declared
+
+M6.2 showed that Benjamini–Hochberg (BH) is sensitive to the composition of its family.
+Dropping five descriptors moved Capital One's kNN scorecard from 3 material metrics to 1,
+with no underlying number changing. A correction whose strictness varies with whatever
+happens to be computable would let coverage differences masquerade as findings. That matters
+for any comparison between groups of banks with different metric coverage, such as
+mid-size against large issuers.
+
+**The family**, fixed in code as `analysis.significance.GATED_FAMILY`:
+
+* **Which metrics:** every bank-level dictionary metric with a declared direction
+  (`higher_is_better` not None). There are 15:
+  * `net_interest_margin`, `card_interest_yield`, `interchange_yield`;
+  * `noninterest_income_to_avg_assets`, `total_revenue_yield`;
+  * `card_net_chargeoff_rate`, `card_delinquency_30_89`, `card_nonaccrual_and_90_plus`;
+  * `provision_to_avg_assets`, `efficiency_ratio`;
+  * `noninterest_expense_to_avg_assets`, `salary_expense_to_avg_assets`;
+  * `assets_per_employee`, `cost_of_funds`, `return_on_assets`.
+* **Over what:** one institution, one period and one peer definition.
+* **What is excluded:** a family member that is UNDERPOWERED, or that has no value for the
+  institution, is **absent from the set**. It is never counted as a non-rejection.
+* **The denominator:** m is the number of family members actually tested. It is reported on
+  every row as `bh_family_tested`, so where it differs between institutions it differs
+  visibly, and only because of coverage.
+
+**How the code enforces it:**
+
+* `scorecard` always evaluates the whole family and only then selects the rows the caller
+  asked for. Requesting fewer metrics cannot change the correction.
+* `scorecard_from` refuses a result set that omits a family member, and refuses one that
+  tests a metric outside the family.
+* `tests/test_bh_family.py` asserts all three: the denominator is the declared family's
+  tested count, requesting a subset leaves the adjusted p-values unchanged, and an
+  incomplete or widened set is refused.
+
+**Nothing moved.** The megabank and card-specialist tables, rerun after the change, are
+byte-identical to M6.2's, including every BH-adjusted p-value. Before this change the family
+was the set of metrics *requested*, and every run requested all 20 bank metrics, so the
+implicit family and the declared one coincided. They would have diverged the first time
+someone requested a subset.
