@@ -5,7 +5,8 @@ Produces data with the *properties* later milestones depend on:
 * log-normal (heavy right-tailed) institution sizes;
 * internally coherent balance sheets and income statements, with income items
   accumulated calendar year-to-date and reset each Q1;
-* a minority of card-active institutions;
+* a minority of card-holding institutions (16%, as in the real panel), few of them
+  card specialists;
 * quarter-over-quarter persistence (AR(1) processes, not independent redraws);
 * the real missingness mechanisms, read from the metric dictionary's
   ``availability_rule`` objects rather than restated here:
@@ -49,7 +50,9 @@ _FOREIGN_ONLY = tuple(i for i, f in FIELDS.items() if f.forms == frozenset({Fili
 
 @dataclass(frozen=True)
 class GeneratorConfig:
-    n_institutions: int = 400
+    # 2,000 banks: the interchange materiality floor (M4.1) admits ~0.66% of real banks
+    # (29 of 4,394), so a 400-bank panel often has no eligible discloser in a quarter.
+    n_institutions: int = 2000
     n_quarters: int = 12
     first_year: int = 2023  # panel starts at Q1 of this year
     burn_in_quarters: int = 8  # simulated history before the panel (not emitted)
@@ -58,6 +61,20 @@ class GeneratorConfig:
     # choices for testing, not calibrated to the FDIC population.
     median_assets: float = 250_000.0
     log_assets_sigma: float = 2.0
+    # Card holding and card-book size, retuned in M4.1 to the real 2025-12-31 Call Report
+    # panel (tests/fixtures/real/calibration_2025-12-31.json): 16% of banks hold any card
+    # loans, more often the larger they are (4% under $100M, 77% over $100B), and only
+    # 5.5% of holders are card specialists (card share > 5%). A non-specialist holder's
+    # card book is a token one: median 0.18% of loans, 90th percentile 1.0%.
+    hold_logit_at_1bn: float = -1.30  # log-odds of holding cards for a $1B bank
+    hold_logit_per_decade: float = 0.85  # change in log-odds per 10x total assets
+    specialist_share_of_holders: float = 0.055
+    token_card_share_median: float = 0.0018
+    token_card_share_log_sd: float = 1.34
+    # Net credit card interchange as a share of average card loans, per institution.
+    net_card_interchange_mean: float = 0.02
+    net_card_interchange_sd: float = 0.03
+    specialist_interchange_outside_f555_share: float = 0.15
 
 
 @dataclass(frozen=True)
@@ -137,8 +154,13 @@ def generate(
     rssd = np.sort(rng.choice(np.arange(100_000, 10_000_000), n, replace=False))
     log_a0 = np.log(cfg.median_assets) + cfg.log_assets_sigma * rng.standard_normal(n)
     size10 = log_a0 / np.log(10)  # log10 of USD thousands: 6 = $1B
-    card_active = rng.random(n) < 0.04 + 0.30 * _expit(2.0 * (size10 - 6.5))
-    has_cards = card_active | (rng.random(n) < 0.6)
+    # Whether a bank holds any card loans rises with size; a few holders are card
+    # specialists. M2 made 63% of banks card holders and tied interchange disclosure to the
+    # card book; the real panel has 16% holders and almost no card-share gap between
+    # disclosers and non-disclosers (M4).
+    p_hold = _expit(cfg.hold_logit_at_1bn + cfg.hold_logit_per_decade * (size10 - 6.0))
+    has_cards = rng.random(n) < p_hold
+    card_active = has_cards & (rng.random(n) < cfg.specialist_share_of_holders)
     is_031 = (size10 >= 8.0) | (rng.random(n) < 0.6 * _expit(3.0 * (size10 - 7.5)))
     form = np.where(is_031, FilingForm.FFIEC_031.value, FilingForm.FFIEC_041.value)
 
@@ -151,7 +173,12 @@ def generate(
     assets = np.exp(log_a)
 
     loan_ratio = _ar1_logit(rng, rng.beta(6, 3, n), n_t, 0.9, 0.08)
-    card_mean = np.where(card_active, rng.beta(2, 3, n), rng.beta(1.2, 150, n))
+    token = np.clip(
+        cfg.token_card_share_median * np.exp(cfg.token_card_share_log_sd * rng.standard_normal(n)),
+        1e-5,
+        0.05,
+    )
+    card_mean = np.where(card_active, rng.beta(2, 3, n), token)
     card_share = np.where(has_cards[:, None], _ar1_logit(rng, card_mean, n_t, 0.9, 0.10), 0.0)
     dep_ratio = np.clip(
         _ar1_logit(
@@ -206,10 +233,20 @@ def generate(
     f_nii = f_int_inc - f_int_exp
 
     # RI 5.l = interchange (credit card + debit "bank card") + all other components.
-    credit_ic = u(0.02, 0.06)[:, None]
+    # Credit card interchange is reported NET of rewards and other contra items (F555 is a
+    # net line): at 2025-12-31 the real ratio of F555 to average card loans is about 1-3% for
+    # most card specialists, 0 at JPMorgan Chase, -1.0% at Citibank and -2.3% at Goldman
+    # Sachs, and +21% at American Express. Hence a net rate that can be ~0 or negative, and
+    # disclosure that does not track card-book size.
+    credit_ic = rng.normal(cfg.net_card_interchange_mean, cfg.net_card_interchange_sd, n)[:, None]
     debit_ic = u(0.001, 0.004)[:, None]
     avg_transaction = avg_dep_dom * (mix[:, 0:1] + mix[:, 1:2])
     f_ic = (avg_cards * credit_ic + avg_transaction * debit_ic) / 4 * noise(0.05)
+    # A quarter of card specialists put no interchange in F555 at all, debit included: 10
+    # of the 39 real specialists at 2025-12-31 report it blank or 0 (JPMorgan Chase among
+    # them). Their F555 is 0, so the itemization rule withholds it.
+    outside_f555 = card_active & (rng.random(n) < cfg.specialist_interchange_outside_f555_share)
+    f_ic = np.where(outside_f555[:, None], 0.0, f_ic)
     # Other 5.l components (servicing fees, BOLI, gains, ...) vary widely across banks:
     # heavy-tailed, so for some institutions interchange is a small share of 5.l.
     other_5l_rate = np.clip(0.002 * np.exp(0.9 * rng.standard_normal(n)), 0.0002, 0.03)
@@ -246,7 +283,8 @@ def generate(
     avg_assets_ytd = _ytd(avg_assets, quarters) / qn
     earning_share = u(0.88, 0.95)[:, None]
     nim = 100 * (nii_ytd * 4 / qn) / (avg_assets_ytd * earning_share)
-    efficiency = 100 * nie_ytd / (nii_ytd + nonint_inc_ytd)
+    with np.errstate(invalid="ignore", divide="ignore"):  # 0/0 -> blank, as FFIEC leaves it
+        efficiency = 100 * nie_ytd / (nii_ytd + nonint_inc_ytd)
 
     r_assets = np.round(assets)
 

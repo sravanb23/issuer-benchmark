@@ -1,0 +1,41 @@
+{
+  "report_date": "2025-12-31",
+  "measured_on": "2026-12-15",
+  "source": "FFIEC CDR Call Report bulk file for 2025-12-31 (CDR as of 2026-11-14), all 4,394 filers; see PROVENANCE.json in this directory for the vintage",
+  "definitions": {
+    "card_active": "cr_avg_card_loans > 0 (RC-K average credit card loans, domestic offices)",
+    "disclosed": "cr_interchange_fees (RI-E 1.f) present and non-zero (a stored 0 is the CDR's 'not itemized')",
+    "card_share": "cr_card_loans / cr_total_loans_and_leases (RC-C Part I 6.a / 12), end of quarter"
+  },
+  "banks": 4394,
+  "card_active_banks": 703,
+  "card_active_share": 0.16,
+  "disclosers_among_card_active": 527,
+  "disclosure_rate_among_card_active": 0.7496,
+  "mean_card_share_disclosers": 0.0239,
+  "mean_card_share_non_disclosers": 0.0166,
+  "card_share_ratio_disclosers_to_non": 1.44,
+  "tolerances": {
+    "card_active_share_abs": 0.02,
+    "disclosure_rate_abs": 0.05,
+    "card_share_ratio_abs": 0.5,
+    "median_card_share_ratio_abs": 0.3
+  },
+  "tolerances_fixed": "card_active_share, disclosure_rate and card_share_ratio tolerances were fixed before the generator was retuned (M4.1); median_card_share_ratio was added afterwards, once the mean ratio's noise was measured",
+  "card_share_ratio_bootstrap_90pct": [
+    0.74,
+    3.48
+  ],
+  "card_share_ratio_note": "The mean-based ratio is dominated by the 39 card specialists: its bootstrap 90% interval over the 703 card-active banks is [0.74, 3.48]. The robust evidence against M2's large gap is the median card share, 0.183% for disclosers against 0.163% for non-disclosers, and disclosure that is flat across card-share bands (74%, 76%, 78%, 64%, 88% for <0.1%, 0.1-1%, 1-5%, 5-20%, >20%).",
+  "median_card_share_disclosers": 0.00183,
+  "median_card_share_non_disclosers": 0.00163,
+  "median_card_share_ratio": 1.13,
+  "specialists": {
+    "definition": "card-active and card_share >= 5%",
+    "count": 39,
+    "blank_or_zero_f555": 10,
+    "examples_zero": [
+      "JPMorgan Chase Bank NA"
+    ]
+  }
+}

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -24,6 +26,7 @@ from issuer_benchmark.schema.panel import (
     validate_bank_quarters,
     validate_tccp_products,
 )
+from issuer_benchmark.sources.base import Cache, RefreshPolicy
 from tests.synthetic import (
     BANK_FIXTURE,
     FIXTURE_DIR,
@@ -36,6 +39,10 @@ from tests.synthetic import (
     read_tccp_csv,
     to_csv_bytes,
 )
+
+REAL_DIR = Path(__file__).parent / "fixtures" / "real"
+RAW_DIR = Path(__file__).resolve().parents[1] / "data" / "raw"
+_HAVE_REAL_QUARTER = Cache(RAW_DIR).latest("call_report", "2025-12-31") is not None
 
 SEED = 1
 OBM = "cr_avg_other_borrowed_money"
@@ -149,11 +156,78 @@ def test_interchange_missingness_is_exactly_the_threshold_rule(joined: pd.DataFr
 
 
 # 4 -------------------------------------------------------------------------------
-def test_disclosers_are_materially_more_card_concentrated(bank: pd.DataFrame) -> None:
-    card_share = _f(bank["cr_card_loans"]) / _f(bank["cr_total_loans_and_leases"])
-    disclosed = bank[IC].notna().to_numpy()
-    gap = card_share[disclosed].mean(), card_share[~disclosed].mean()
-    assert gap[0] >= 2 * gap[1], gap  # bar fixed before inspecting generated data
+# M2 asserted here that disclosers are at least 2x more card-concentrated than
+# non-disclosers. That encoded the M2 modelling assumption (disclosure driven by the card
+# book), not a property of Call Report data: on the real 2025-12-31 panel the ratio among
+# card-active banks is 1.44, the medians are 0.18% vs 0.16%, and disclosure is flat across
+# card-share bands (M4). Replaced in M4.1 by calibration against the recorded real figures.
+CALIBRATION = json.loads((REAL_DIR / "calibration_2025-12-31.json").read_text(encoding="utf-8"))
+
+
+def _card_stats(bank: pd.DataFrame) -> dict[str, float]:
+    """The calibrated statistics on one December quarter, defined as in the JSON."""
+    card_active = _f(bank["cr_avg_card_loans"]) > 0
+    ic = _f(bank[IC])
+    disclosed = ~np.isnan(ic) & (ic != 0)
+    with np.errstate(invalid="ignore", divide="ignore"):  # banks with no loans at all
+        share = _f(bank["cr_card_loans"]) / _f(bank["cr_total_loans_and_leases"])
+    d, nd = share[card_active & disclosed], share[card_active & ~disclosed]
+    return {
+        "card_active_share": float(card_active.mean()),
+        "disclosure_rate_among_card_active": float(disclosed[card_active].mean()),
+        "card_share_ratio_disclosers_to_non": float(d.mean() / nd.mean()),
+        "median_card_share_ratio": float(np.median(d) / np.median(nd)),
+    }
+
+
+@pytest.fixture(scope="module")
+def large_december() -> pd.DataFrame:
+    """24,000 banks so the generator's own sampling noise is small next to the tolerances;
+    the last emitted quarter is a December, like the real figures (full-year YTD)."""
+    panel, _ = generate(7, GeneratorConfig(n_institutions=24_000, n_quarters=4, burn_in_quarters=4))
+    bank = panel.bank_quarters
+    last = bank["report_date"].max()
+    assert last.month == 12
+    return bank[bank["report_date"] == last]
+
+
+@pytest.mark.parametrize(
+    ("stat", "tolerance"),
+    [
+        ("card_active_share", "card_active_share_abs"),
+        ("disclosure_rate_among_card_active", "disclosure_rate_abs"),
+        ("card_share_ratio_disclosers_to_non", "card_share_ratio_abs"),
+        ("median_card_share_ratio", "median_card_share_ratio_abs"),
+    ],
+)
+def test_generator_matches_the_real_card_distributions(
+    large_december: pd.DataFrame, stat: str, tolerance: str
+) -> None:
+    got, real = _card_stats(large_december)[stat], CALIBRATION[stat]
+    tol = CALIBRATION["tolerances"][tolerance]
+    assert abs(got - real) <= tol, (stat, got, real, tol)
+
+
+def test_the_m2_large_gap_assumption_is_gone(large_december: pd.DataFrame) -> None:
+    assert _card_stats(large_december)["card_share_ratio_disclosers_to_non"] < 2.0
+
+
+@pytest.mark.skipif(not _HAVE_REAL_QUARTER, reason="2025-12-31 Call Report not cached in data/raw")
+def test_recorded_calibration_matches_the_real_quarter() -> None:
+    """The recorded figures are re-derived from the cached real file, so they cannot drift."""
+    from issuer_benchmark.sources.call_report import load_call_report
+
+    load, _ = load_call_report(
+        "2025-12-31", Cache(RAW_DIR), RefreshPolicy.offline(accept_stale=True)
+    )
+    stats = _card_stats(load.frame)
+    for stat in ("card_active_share", "disclosure_rate_among_card_active"):
+        assert round(stats[stat], 4) == CALIBRATION[stat], stat
+    assert (
+        round(stats["card_share_ratio_disclosers_to_non"], 2)
+        == CALIBRATION["card_share_ratio_disclosers_to_non"]
+    )
+    assert round(stats["median_card_share_ratio"], 2) == CALIBRATION["median_card_share_ratio"]
 
 
 # 5 -------------------------------------------------------------------------------

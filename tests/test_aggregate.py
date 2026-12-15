@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 import issuer_benchmark.metrics.aggregate as aggregate
+from issuer_benchmark.metrics import METRICS
 from issuer_benchmark.metrics.aggregate import (
     Aggregate,
     Coverage,
@@ -18,6 +19,7 @@ from issuer_benchmark.metrics.aggregate import (
     peer_aggregate,
 )
 from issuer_benchmark.metrics.compute import MetricResults, compute_metrics
+from issuer_benchmark.metrics.disclosure import eligibility_status
 from tests.synthetic import GroundTruth, SyntheticPanel, generate
 
 IC = "cr_interchange_fees"
@@ -34,18 +36,25 @@ def results(generated: tuple[SyntheticPanel, GroundTruth]) -> MetricResults:
     return compute_metrics(panel.bank_quarters, panel.tccp_products)
 
 
+def _eligible(frame: pd.DataFrame) -> np.ndarray:
+    """interchange_yield's eligibility, read from the metric through the public evaluator."""
+    status = eligibility_status(METRICS["interchange_yield"].eligibility, frame)
+    return status.to_numpy(dtype=bool, na_value=False)
+
+
 # 2 -------------------------------------------------------------------------------
 def test_peer_aggregate_of_interchange_counts_exactly_the_disclosers(
     generated: tuple[SyntheticPanel, GroundTruth], results: MetricResults
 ) -> None:
-    """Peer group: card-holding institutions at the last report date (interchange yield is
-    defined per dollar of card loans). Contributors must equal the disclosers in that group
-    according to the generator's ground truth, which the pipeline never sees."""
+    """Peer group: institutions eligible for interchange yield at the last report date (the
+    metric's own eligibility, i.e. the M4.1 materiality floor). Contributors must equal the
+    disclosers in that group according to the generator's ground truth, which the pipeline
+    never sees."""
     panel, truth = generated
     bank = panel.bank_quarters.merge(truth.rows, on=["rssd_id", "report_date"])
     date = bank["report_date"].max()
     at = bank[bank["report_date"] == date]
-    peers = set(at.loc[at["cr_avg_card_loans"].astype("float64") > 0, "rssd_id"])
+    peers = set(at.loc[_eligible(at), "rssd_id"])
     disclosers = set(at.loc[at[f"reported__{IC}"], "rssd_id"]) & peers
     value, coverage = peer_aggregate(results, "interchange_yield", peers, date)
     assert isinstance(coverage, Coverage)
@@ -66,7 +75,7 @@ def test_aggregate_with_no_contributors_is_null_with_zero_coverage(
     date = bank["report_date"].max()
     at = bank[bank["report_date"] == date]
     withheld = at[~at[f"reported__{IC}"]]
-    has_cards = withheld["cr_avg_card_loans"].astype("float64") > 0
+    has_cards = _eligible(withheld)
     value, coverage = peer_aggregate(results, "interchange_yield", set(withheld["rssd_id"]), date)
     assert value is None
     assert coverage == Coverage(
@@ -163,7 +172,7 @@ def test_ineligible_peers_do_not_depress_disclosure_coverage(
     bank = panel.bank_quarters.merge(truth.rows, on=["rssd_id", "report_date"])
     date = bank["report_date"].max()
     at = bank[bank["report_date"] == date]
-    card_holders = set(at.loc[at["cr_avg_card_loans"].astype("float64") > 0, "rssd_id"])
+    card_holders = set(at.loc[_eligible(at), "rssd_id"])
     debit_only = set(_debit_only_disclosers(at)["rssd_id"])
     assert debit_only, "need debit-only disclosers at the last date"
     base_value, base = peer_aggregate(results, "interchange_yield", card_holders, date)

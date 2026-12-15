@@ -54,7 +54,19 @@ from issuer_benchmark.sources.base import (
 )
 from issuer_benchmark.sources.call_report import MissingFieldError
 
-__all__ = ["SOURCE_NAME", "TccpLoad", "load_tccp", "parse_tccp", "tccp_fetcher", "tccp_url"]
+__all__ = [
+    "CROSSWALK_PATH",
+    "CrosswalkCoverage",
+    "SOURCE_NAME",
+    "TccpLoad",
+    "confirmed_mapping",
+    "crosswalk_coverage",
+    "load_crosswalk",
+    "load_tccp",
+    "parse_tccp",
+    "tccp_fetcher",
+    "tccp_url",
+]
 
 SOURCE_NAME = "tccp"
 _HEADER_ANCHOR = "Institution Name"
@@ -179,3 +191,101 @@ def load_tccp(
 ) -> tuple[TccpLoad, Vintage]:
     vintage = cache.get(SOURCE_NAME, report_date, tccp_fetcher(report_date), policy, manifest)
     return parse_tccp(Path(vintage.path)), vintage
+
+
+# ---- TCCP institution -> RSSD crosswalk -------------------------------------------------
+# TCCP carries no RSSD, FDIC or NCUA identifier, and its institution names are mixed-case
+# renderings that never equal a Call Report name exactly (0 of 195 at 2025-12-31). Names are
+# therefore never matched at run time. data/reference/tccp_crosswalk.csv records, per TCCP
+# institution, the RSSD ID it maps to (or why it maps to none) and the evidence; a row maps
+# only once a person has confirmed it. scripts/tccp_crosswalk_candidates.py proposes
+# candidates; it decides nothing.
+CROSSWALK_PATH = Path(__file__).resolve().parents[3] / "data" / "reference" / "tccp_crosswalk.csv"
+CROSSWALK_COLUMNS = (
+    "tccp_institution_name",
+    "rssd_id",
+    "call_report_name",
+    "match_basis",
+    "evidence",
+    "status",
+    "confirmed_by",
+    "confirmed_on",
+)
+MAPPED_BASES = frozenset({"exact_legal_name", "name_and_location", "holding_company_bank"})
+UNMATCHED_BASES = frozenset({"unmatched_credit_union", "unmatched_no_call_report_filer"})
+STATUSES = frozenset({"proposed", "confirmed", "rejected"})
+
+
+def load_crosswalk(path: Path | str = CROSSWALK_PATH) -> pd.DataFrame:
+    """The crosswalk, validated: every row carries evidence; mapped rows name an RSSD ID
+    and unmatched rows do not; a confirmed row says who confirmed it and when."""
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if tuple(df.columns) != CROSSWALK_COLUMNS:
+        raise ValueError(f"crosswalk columns must be {CROSSWALK_COLUMNS}, got {tuple(df.columns)}")
+    problems = []
+    if df["tccp_institution_name"].duplicated().any():
+        problems.append("a TCCP institution appears twice")
+    if not set(df["status"]) <= STATUSES:
+        problems.append(f"unknown status values {sorted(set(df['status']) - STATUSES)}")
+    if not set(df["match_basis"]) <= MAPPED_BASES | UNMATCHED_BASES:
+        problems.append("unknown match_basis values")
+    if (df["evidence"].str.strip() == "").any():
+        problems.append("rows without evidence")
+    mapped = df["match_basis"].isin(MAPPED_BASES)
+    if (mapped & ~df["rssd_id"].str.fullmatch(r"\d+")).any():
+        problems.append("mapped rows without a numeric rssd_id")
+    if (~mapped & (df["rssd_id"] != "")).any():
+        problems.append("unmatched rows carrying an rssd_id")
+    confirmed = df["status"] == "confirmed"
+    if (confirmed & ((df["confirmed_by"] == "") | (df["confirmed_on"] == ""))).any():
+        problems.append("confirmed rows without confirmed_by / confirmed_on")
+    if problems:
+        raise ValueError("tccp crosswalk: " + "; ".join(problems))
+    return df
+
+
+def confirmed_mapping(crosswalk: pd.DataFrame) -> dict[str, int]:
+    """TCCP institution name -> RSSD ID, from confirmed mapped rows only."""
+    use = crosswalk[
+        (crosswalk["status"] == "confirmed") & crosswalk["match_basis"].isin(MAPPED_BASES)
+    ]
+    return {n: int(r) for n, r in zip(use["tccp_institution_name"], use["rssd_id"], strict=True)}
+
+
+@dataclass(frozen=True)
+class CrosswalkCoverage:
+    tccp_institutions: int
+    confirmed_mapped: int
+    proposed_mapped: int
+    unmatched_credit_unions: int
+    unmatched_other: int
+    card_loan_share_confirmed: float  # of all Call Report card loans on the date
+    card_loan_share_if_all_proposed_confirmed: float
+
+
+def crosswalk_coverage(
+    crosswalk: pd.DataFrame, tccp_names: object, bank_quarters: pd.DataFrame
+) -> CrosswalkCoverage:
+    """Coverage of the TCCP institutions in ``tccp_names`` and of total card loans."""
+    names = set(pd.Series(list(tccp_names)).astype(str))  # type: ignore[call-overload]
+    missing = names - set(crosswalk["tccp_institution_name"])
+    if missing:
+        raise KeyError(f"TCCP institutions absent from the crosswalk: {sorted(missing)[:10]}")
+    cw = crosswalk[crosswalk["tccp_institution_name"].isin(names)]
+    mapped = cw[cw["match_basis"].isin(MAPPED_BASES) & (cw["status"] != "rejected")]
+    cards = bank_quarters.set_index("rssd_id")["cr_card_loans"].astype("float64")
+    total = float(cards.sum())
+
+    def share(ids: pd.Series) -> float:
+        return float(cards.reindex(ids.astype(int).unique()).fillna(0).sum()) / total
+
+    confirmed = mapped[mapped["status"] == "confirmed"]
+    return CrosswalkCoverage(
+        tccp_institutions=len(cw),
+        confirmed_mapped=len(confirmed),
+        proposed_mapped=int((mapped["status"] == "proposed").sum()),
+        unmatched_credit_unions=int((cw["match_basis"] == "unmatched_credit_union").sum()),
+        unmatched_other=int((cw["match_basis"] == "unmatched_no_call_report_filer").sum()),
+        card_loan_share_confirmed=share(confirmed["rssd_id"]),
+        card_loan_share_if_all_proposed_confirmed=share(mapped["rssd_id"]),
+    )
