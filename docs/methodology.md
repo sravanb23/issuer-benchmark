@@ -1019,3 +1019,156 @@ byte-identical to M6.2's, including every BH-adjusted p-value. Before this chang
 was the set of metrics *requested*, and every run requested all 20 bank metrics, so the
 implicit family and the declared one coincided. They would have diverged the first time
 someone requested a subset.
+
+### DuPont: an exact ROA waterfall (`analysis.dupont`)
+
+    ROA = revenue yield − noninterest expense − provision + residual
+
+**The terms:**
+
+* **Read by key, not recomputed.** Every term is a dictionary metric:
+  * `total_revenue_yield`;
+  * `noninterest_expense_to_avg_assets`;
+  * `provision_to_avg_assets`;
+  * `return_on_assets`.
+* **A common base, checked at import.** All four are annualized flows over RC-K average total
+  assets. Additivity only means something over a common denominator.
+* **The residual** is what the income statement carries between those lines and net income:
+  * income taxes;
+  * realized securities gains and losses;
+  * discontinued operations;
+  * noncontrolling interests.
+
+  None of these is a dictionary metric, so the residual is reported as a single term rather
+  than split. Because it is defined as the remainder, the identity holds by construction. The
+  checks guard against a term read from the wrong metric, the wrong row or the wrong sign; a
+  test flips one sign and confirms the check fails.
+* **Incomplete rows.** An institution missing any term has no decomposition, and its row
+  carries the missing metric's null reason.
+
+**Exactness:** the terms sum to ROA within 1e-9 on every row, synthetic and real. All 2025-12-31
+complete rows pass.
+
+**The gap is against the peers' mean, not their median.** Means are additive and medians are
+not, so only a mean gap splits exactly into term contributions. This ROA gap is therefore a
+different quantity from M6's gap-to-median, and the two are never mixed:
+
+* contributions sum to the gap within 1e-9;
+* peers missing a term are left out of the mean and counted;
+* peers are weighted equally by default, and asset weights are an option.
+
+### Oaxaca–Blinder: the efficiency-ratio gap (`analysis.oaxaca`)
+
+Every choice below was fixed on stated grounds before any real decomposition was run.
+Alternatives are computed alongside as robustness, never chosen by which gives the cleaner
+answer.
+
+**Outcome:** `efficiency_ratio` (UBPR, percent), **in levels, untransformed.**
+
+* The finding is stated in percentage points of the efficiency ratio, and only a levels
+  decomposition sums to that gap.
+* A log decomposition would split a ratio of geometric means, which is a different quantity.
+  It is also undefined for a bank with non-positive revenue.
+* The skew is handled by the bootstrap, which assumes no normality.
+
+**Groups:**
+
+| | Definition | 2025-12-31 count |
+|---|---|---|
+| Card issuer | card loans ≥ $100 million AND ≥ 5% of total loans (the M4.1 interchange floor, `INTERCHANGE_FLOOR`) | 29 |
+| **Mid-size issuer (group A)** | issuer with RC-K average assets of $10 billion to under $100 billion (UBPR peer group 2) | **5** |
+| **Comparison: large issuer (group B)** | issuer with RC-K average assets of $100 billion and over (UBPR peer group 1) | **10** |
+
+The gap is A − B. Both boundaries were chosen on existing grounds:
+
+* the issuer definition is the project's established test for a material card business;
+* the size cut-offs are the regulator's own published peer-group boundaries.
+
+**Consequence: the declared groups cannot be decomposed from one quarter.** Both groups are
+below the M6 minimum of 20, so `oaxaca` returns `NoDecomposition`, with no point estimate. A
+local-only test pins this. The boundary was not moved to make a decomposition possible.
+
+For information only, not adopted, here is what other boundaries would give on 2025-12-31
+(issuers by RC-K average assets):
+
+| Issuer definition | under $1B | $1–10B | $10–100B | $100B and over |
+|---|---|---|---|---|
+| floor: ≥ $100M and ≥ 5% of loans (declared) | 1 | 13 | 5 | 10 |
+| card loans ≥ $100M only | 1 | 14 | 16 | 24 |
+
+Any change to the population or the period (pooling quarters, which earlier milestones ruled
+out) is a decision for review, not something to settle here.
+
+**Characteristics: structural composition only.** These are the four M5 clustering features:
+
+* log total assets (scale);
+* deposits / assets (funding);
+* card share of loans (portfolio);
+* loans / assets (portfolio).
+
+No outcome variable is on the right-hand side, the same discipline as the clustering. The
+groups are cut on assets, so part of the scale endowment is mechanical. The detailed
+endowment by characteristic shows how much.
+
+**Formulation:** twofold, with a **pooled reference**.
+
+* The reference coefficients come from a pooled regression over both groups (Neumark 1988).
+  Following Jann (2008), that regression includes a group indicator, so the indicator rather
+  than the slopes absorbs the difference in levels between the groups.
+* **Why pooled:** neither group is a natural "standard" to price the other's characteristics
+  at.
+* **Always reported alongside:** the twofold split with group A's coefficients as reference,
+  the twofold split with group B's, and the threefold split (endowment, coefficients,
+  interaction, B as reference).
+* **Which way the reference moves the split is tested, not assumed.** If group A's slope is
+  twice B's, the endowment priced at A's coefficients is twice the endowment priced at B's,
+  with the pooled result between them. The threefold interaction equals the difference
+  between the two.
+* **The detailed split covers the endowment only.** A detailed coefficient effect depends on
+  where each characteristic's zero is (the intercept identification problem), so it is not
+  reported.
+
+**Weighting:** equal weight per institution.
+
+* The question is how a typical mid-size issuer compares. That is the same unit as M6's peer
+  comparisons and its bootstrap.
+* Asset-weighted least squares (weights = RC-K average assets) asks how the groups compare
+  dollar for dollar. It is always reported as the robustness check.
+* A test constructs a case where the two weightings give gaps of opposite sign.
+
+**Nulls:** complete cases only.
+
+* An institution missing the outcome, any characteristic, or its average assets leaves the
+  regression.
+* It is counted by group, with its reason. Nothing is imputed.
+* No institution is dropped for any other reason. In particular, none is dropped to improve
+  the fit.
+
+**Identity:**
+
+* With an intercept, least squares puts each group's (weighted) mean outcome exactly on its
+  fitted line. So the twofold components, the threefold components and the detailed
+  endowment each sum to the raw gap of (weighted) means.
+* This is asserted within **1e-8 percentage points**, on the point estimate and on every
+  bootstrap replicate. The largest error seen is about 1e-11.
+* Rank-deficient resamples keep the identity: least squares still satisfies the normal
+  equations.
+
+**Uncertainty:** the whole decomposition is bootstrapped.
+
+* Institutions are resampled with replacement within each group: the M6 axis, 4,000
+  resamples, seeded.
+* Every component gets a 95% percentile interval in percentage points.
+* **Shares of the gap are reported only when the gap's own interval excludes 0.** Otherwise a
+  share divides by values near 0, and its "interval" (for example −16× to +20×) would be
+  noise dressed as a number.
+* **A group with fewer than 20 complete institutions yields no decomposition.**
+
+**Constructed-case tests** (tolerance: 5% of the gap; sampling error at 400 banks per group
+is about 1%):
+
+* **Mix only:** the coefficients are identical by construction. The endowment carries the
+  whole gap, under every reference.
+* **The mirror case:** the composition is identical, with independent draws from one
+  distribution, and only the coefficients differ. The endowment carries none of it. This is
+  what stops the mix-only test passing for the wrong reason.
