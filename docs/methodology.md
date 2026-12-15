@@ -569,6 +569,8 @@ fields remain, so the comparison is reproducible (`scripts/peer_diagnostics.py -
 
 ## 10. Quartile position, bootstrap intervals and the materiality gate (M6)
 
+> **Refined by section 11 (M6.1).** "Material" in this section means *statistically significant*. M6.1 makes materiality a conjunction: significant **and** at least half an interquartile range from the peer median. The test, the minimum of 20 and the measured false-positive rate are unchanged.
+
 ### The resampling axis
 
 For one metric, one report date and one peer group, the bootstrap resamples the **peer
@@ -708,3 +710,156 @@ BH changes none of these decisions. For the three megabanks almost every raw p-v
 most 0.03, and when most of a family is genuinely significant, BH's step-up threshold rises
 with them. Its protection matters for a bank with one or two marginal flags, which is the
 spurious single finding it exists to remove.
+
+## 11. Effect size, and a second peer definition for small clusters (M6.1)
+
+Significance against a peer median is uninformative at both ends:
+
+* **in a 14-bank group nothing can be tested;**
+* **in a 137-bank group almost everything is "material"**, because the median is estimated
+  precisely, not because the gaps are large.
+
+M6.1 fixes what is compared, not the test. The bootstrap, the minimum of 20 contributing
+peers and the intervals are unchanged, and quarters are not pooled.
+
+### Effect size, in two forms
+
+Every comparison reports the gap in two forms:
+
+* **in reading units:** basis points for ratios, percentage points for UBPR percentages,
+  dollars for amounts reported in thousands;
+* **standardized:** the gap divided by the peers' **interquartile range (IQR)**.
+
+Where the peers' IQR is 0 (for example card loans, when most peers hold none), any nonzero
+gap is infinitely large relative to the peers' spread, and the standardized gap is ±∞.
+
+### The gate is a conjunction, with four cells
+
+A gap is **material** only when its bootstrap interval excludes 0 (significant) **and**
+|gap| / IQR ≥ the floor. Every tested result lands in exactly one cell, and all four are
+reported:
+
+| Cell | Meaning |
+|---|---|
+| SIGNIFICANT_AND_LARGE | material |
+| SIGNIFICANT_BUT_SMALL | real but economically trivial; common in large peer groups |
+| NOT_SIGNIFICANT | the interval includes 0 |
+| UNDERPOWERED | fewer than 20 contributing peers; not tested, never read as "no gap" |
+
+**The floor: 0.5 IQR.** In a symmetric peer distribution the quartiles lie half an IQR from
+the median. A gap of at least 0.5 IQR therefore places the institution outside its peers'
+middle half: on that metric it is not a typical peer. Results are also reported at 0.25 and
+1.0 IQR, and the floor was not tuned to any count of findings.
+
+Benjamini–Hochberg (q = 0.05, per institution scorecard) adjusts the significance half of
+the gate. The narrative uses the BH-adjusted cells.
+
+### Megabanks against their medoid cluster (cluster 5: 137 banks, $10 billion to $3.7 trillion)
+
+Material metrics, of 20, at each floor:
+
+| Bank | Significant (M6) | Floor 0.25 | **Floor 0.5** | Floor 1.0 | Significant but small at 0.5 |
+|---|---|---|---|---|---|
+| JPMorgan Chase Bank NA | 17 | 16 | **12** | 7 | 5 |
+| Citibank NA | 16 | 12 | **8** | 5 | 8 |
+| Bank of America NA | 14 | 10 | **7** | 4 | 7 |
+
+The counts are identical before and after BH at every floor. Almost every raw p-value is
+≤ 0.03, and BH's step-up threshold rises when most of a family is significant.
+
+The conjunction works as intended. At 0.5 IQR it demotes JPMorgan's lower efficiency ratio
+(−4.2 pp), cost of funds (−27 bp), card charge-offs (−80 bp) and delinquency (−31 bp) to
+*significant but small*.
+
+What remains does not fall to "a handful". Three of JPMorgan's 12 are pure scale:
+
+* total assets, 65 IQRs above the median;
+* card loans, 2,701 IQRs above;
+* card share, 43 IQRs above.
+
+This says that, on scale, a $3.7 trillion bank is not comparable to a cluster whose median
+bank holds $28 billion, so those three findings are about the cluster's breadth as much as
+the bank. Read the megabank scorecards for the ratio metrics, and treat the scale rows as
+context.
+
+### A second peer definition: nearest neighbours
+
+The **medoid cluster stays the primary peer group**: "your peers are these banks", explained
+by a real medoid.
+
+**The nearest-neighbour peer set** (`peers.knn`) lives in the same standardized feature space.
+For one institution and one metric it takes the **20 nearest other banks with a value for
+that metric**, nearest first, with ties broken by RSSD ID. Banks without a value are skipped
+and counted.
+
+Every kNN set carries each member's distance. **Reference scale:** across a sample of 431
+banks, the typical bank's 20th-nearest neighbour lies **0.30** away (median); 90% lie within
+0.64, and the farthest is 5.14.
+
+### The card specialists, both definitions side by side
+
+**Medoid cluster** (14 banks; each member has 13 peers): **underpowered on all 20 metrics**
+for every member.
+
+**kNN** (20 nearest contributors per metric), BH-adjusted cells at floor 0.5:
+
+| Bank | Material | Significant but small | Not significant | Nearest | First outsider (rank, distance) | Last cluster mate (rank, distance) | 20th |
+|---|---|---|---|---|---|---|---|
+| Synchrony Bank | 10 | 2 | 8 | 1.71 | 14th, 13.63 | 13th, 13.16 | 17.56 |
+| American Express NB | 12 | 2 | 6 | 2.44 | 11th, 7.88 | 14th, 8.88 | 12.10 |
+| Capital One NA | 3 | 0 | 17 | 2.57 | 6th, 5.83 | 16th, 9.81 | 10.41 |
+
+Synchrony's 20 nearest banks, in order:
+
+1. Its 13 card-cluster mates, at distances 1.71 to 13.16.
+2. Seven banks from outside the cluster, at 13.63 to 17.56:
+   * First National Bank of Omaha;
+   * Lead Bank;
+   * Citibank NA;
+   * Coastal Community Bank;
+   * a "First National Bank";
+   * Bankers' Bank of Kansas;
+   * First Savings Bank.
+
+For American Express and Capital One the outsiders are interleaved with cluster mates.
+Capital One's set includes Citibank (10th) and JPMorgan Chase (15th).
+
+### Reading: testable, not genuinely comparable
+
+The kNN set makes every card specialist testable: no metric is underpowered. It does not
+make them comparable.
+
+* **The kNN sets reach very far.** Synchrony's *nearest* bank is about six times as far away
+  as the typical bank's 20th neighbour, and its 20th is about 58 times as far.
+* **The card cluster is internally heterogeneous.** Synchrony to Varo is 13.2.
+* **The outsiders are a mixed bag.** Small banks with some card activity, a bankers' bank,
+  and two universal banks.
+* **Part of the isolation is the feature space itself.** Card share has a population
+  standard deviation of 0.045, so a specialist sits 10–20 standard deviations out on that
+  axis alone. But that is the same space in which the clusters were built, and the reference
+  scale is measured in it.
+* **The result depends on which non-specialists the neighbourhood happens to include.**
+  Capital One's neighbourhood includes JPMorgan Chase and Citibank, and it looks ordinary:
+  17 of 20 metrics not significant. Synchrony's includes a bankers' bank and small community
+  banks, and it looks distinctive on 10.
+
+**Which comparison supports which claim:**
+
+* **Medoid cluster:**
+  * supports "your peers are these banks" and quartile positions within that group;
+  * for a card specialist it supports **no gap claim at all** (underpowered).
+* **kNN:**
+  * supports only "relative to the 20 least-dissimilar banks with this metric (named, with
+    their distances), the gap is …";
+  * for a card specialist that is a statement about the specialist against a mostly-specialist
+    neighbourhood padded with whatever lies next nearest.
+  * It is not a peer-group finding and is never presented as one.
+
+The two are always reported side by side; one is never substituted for the other.
+
+### Unchanged
+
+* **The false-positive rate stays as measured:** 0.056, 95% interval [0.053, 0.059], slightly
+  permissive at the minimum of 20.
+* **The underpowered finding stays prominent** (section 10, and the README): 1.0% of pairs
+  overall, but 100% for the 14 card specialists and 25 of 25 for `interchange_yield`.

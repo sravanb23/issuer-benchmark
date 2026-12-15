@@ -1,8 +1,8 @@
 """M6 on the real 2025-12-31 quarter, where it is cached locally (skipped in CI).
 
-Pins the figures recorded in docs/methodology.md section 10: the underpowered census over
-every (institution, metric) pair at the M5.1 peer groups, and scorecards for large card
-issuers before and after Benjamini-Hochberg.
+Pins the figures recorded in docs/methodology.md sections 10-11: the underpowered census
+over every (institution, metric) pair at the M5.1 peer groups; megabank scorecards under the
+conjunction gate at each floor; and a card specialist against both peer definitions.
 """
 
 from __future__ import annotations
@@ -42,15 +42,52 @@ def test_recorded_real_census_and_card_issuer_scorecards() -> None:
     by_metric = census.groupby("metric")["underpowered"].agg(["size", "sum"])
     assert tuple(by_metric.loc["interchange_yield"]) == (25, 25)
     metrics = [m for m in METRICS if METRICS[m].source.name != "TCCP"]
-    expected = {  # rssd -> (material raw, material after BH, underpowered)
-        1216022: (0, 0, 20),  # Synchrony Bank: card cluster, 13 peers
-        1394676: (0, 0, 20),  # American Express NB
-        112837: (0, 0, 20),  # Capital One NA
-        852218: (17, 17, 0),  # JPMorgan Chase Bank NA
-        476810: (16, 16, 1),  # Citibank NA
+    # rssd -> (significant raw (M6), material at floor 0.25 / 0.5 / 1.0 after BH, underpowered)
+    expected = {
+        1216022: (0, (0, 0, 0), 20),  # Synchrony Bank: card cluster, 13 peers
+        1394676: (0, (0, 0, 0), 20),  # American Express NB
+        112837: (0, (0, 0, 0), 20),  # Capital One NA
+        852218: (17, (16, 12, 7), 0),  # JPMorgan Chase Bank NA
+        476810: (16, (12, 8, 5), 1),  # Citibank NA
+        480228: (14, (10, 7, 4), 1),  # Bank of America NA
     }
-    for rssd, (raw, bh, under) in expected.items():
+    for rssd, (sig, material, under) in expected.items():
         card = scorecard(results, groups, rssd, DATE, metrics, seed=20261215)
-        assert (card["decision_raw"] == "MATERIAL").sum() == raw, rssd
-        assert (card["decision_bh"] == "MATERIAL").sum() == bh, rssd
-        assert (card["decision_raw"] == "UNDERPOWERED").sum() == under, rssd
+        assert (card["significance_raw"] == "SIGNIFICANT").sum() == sig, rssd
+        got = tuple(
+            int((card[f"cell_bh_{f:g}"] == "SIGNIFICANT_AND_LARGE").sum()) for f in (0.25, 0.5, 1.0)
+        )
+        assert got == material, rssd
+        assert (card["significance_raw"] == "UNDERPOWERED").sum() == under, rssd
+
+    # M6.1: a card specialist is underpowered by cluster and testable by kNN.
+    from issuer_benchmark.analysis.significance import compare, scorecard_from
+    from issuer_benchmark.peers.knn import KnnSpace
+
+    space = KnnSpace(build_features(bank))
+    synchrony = 1216022
+    s = space.peers(results, synchrony, "total_assets", DATE)
+    mates = set(groups.index[groups == groups.loc[synchrony]]) - {synchrony}
+    inside = [p in mates for p in s.peer_ids]
+    assert inside == [True] * 13 + [False] * 7  # all 13 cluster mates, then 7 outsiders
+    assert round(float(s.distances[0]), 2) == 1.71 and round(float(s.distances[-1]), 2) == 17.56
+    knn = scorecard_from(
+        [
+            (
+                m,
+                compare(
+                    results,
+                    synchrony,
+                    m,
+                    DATE,
+                    (k := space.peers(results, synchrony, m, DATE)).peer_ids,
+                    seed=20261215,
+                    peer_set="knn",
+                    coverage=k.coverage,
+                ),
+            )
+            for m in metrics
+        ]
+    )
+    assert int((knn["cell_bh_0.5"] == "SIGNIFICANT_AND_LARGE").sum()) == 10
+    assert not (knn["significance_raw"] == "UNDERPOWERED").any()
