@@ -1,46 +1,46 @@
-"""The materiality gate: is an institution's distance from its peer median real?
+"""The materiality gate: is an institution's distance from its peers real AND large?
 
-For one institution, metric, report date and peer group:
+For one institution, metric, report date and peer set:
 
-* **gap** = the institution's value - the median of its peers' values. Peers are the other
-  members of its peer group with a value for that metric and date (it is never its own peer).
-* The peers are resampled with replacement (axis: institution; see ``analysis.bootstrap``),
-  giving a bootstrap distribution of the gap and its 95% percentile interval.
-* **Three decisions, never two:**
-  - MATERIAL: the interval excludes 0, i.e. the institution sits outside the interval of
-    the peer median;
-  - NOT_MATERIAL: the interval includes 0;
-  - UNDERPOWERED: fewer than ``MIN_CONTRIBUTORS`` peers contribute. No interval is
-    produced, because a wide interval would read as "no gap", and missing data is not
-    evidence of no gap.
+* **gap** = the institution's value - the median of its peers' values (peers with a value;
+  the institution is never its own peer). It is reported in two forms: in reading units
+  (basis points for ratios, percentage points for UBPR percentages, dollars for amounts)
+  and **standardized**, as gap / the peers' interquartile range (IQR).
+* **Significance** (M6, unchanged): resample the peer institutions (``analysis.bootstrap``);
+  SIGNIFICANT when the 95% percentile interval of the gap excludes 0; UNDERPOWERED, with no
+  interval, when fewer than ``MIN_CONTRIBUTORS`` peers contribute.
+* **The gate is a conjunction** (M6.1): a gap is **material** only when it is significant
+  AND |standardized gap| >= the floor. Every tested result lands in exactly one of four
+  cells, and all four are reported:
 
-  An institution with no value of its own for the metric is not tested at all, and its
-  null reason is reported.
-* **Coverage** travels with every result: peers contributing, peers eligible but not
-  contributing (e.g. interchange not disclosed), and peers not eligible (NOT_APPLICABLE).
-  Peers not eligible are outside the resampling universe. A threshold-gated metric is
-  bootstrapped over its disclosers only.
+  - SIGNIFICANT_AND_LARGE: material;
+  - SIGNIFICANT_BUT_SMALL: real but economically trivial, which is common in large peer
+    groups, where the median is pinned down precisely;
+  - NOT_SIGNIFICANT;
+  - UNDERPOWERED: not tested, never read as "no gap".
 
-What "material" means: the peer median is known precisely enough to say the institution is
-above or below it. It is a statement about sampling noise in the peer median, not about how
-large or important the gap is. In a big peer group a small gap can be material; the
-quartile position and the size of the gap say how far apart they are.
+  An institution with no value of its own is not tested, and its null reason is reported.
 
-MINIMUM CONTRIBUTORS = 20. Set before any real result was seen, by simulation: the
+FLOOR: 0.5 IQR by default. In a symmetric peer distribution the quartiles lie half an IQR
+from the median, so a gap of at least 0.5 IQR places the institution outside its peers'
+middle half: it is not a typical peer on that metric. Results are reported at 0.25, 0.5 and
+1.0 so the dependence on the floor is visible. The floor is not tuned to a count of
+findings. Where the peer IQR is 0 (e.g. card loans among banks most of which have none),
+any nonzero gap is infinitely large relative to the peers' spread, and the standardized
+gap is +-inf.
+
+MINIMUM CONTRIBUTORS = 20 (M6). Set before any real result was seen, by simulation: the
 smallest peer count at which the 95% percentile-bootstrap interval for a median covered the
-true median at least 93% of the time (within 2 points of nominal) under normal, log-normal
-(sigma 1) and t(3) data, at that count and at every larger count tested (5, 6, 8, 10, 12,
-15, 20, 25, 30, 40; 2,000 replications each, B = 999). Coverage at 20 was 0.938 / 0.938 /
-0.944; at 15 it was 0.923 / 0.921 / 0.916.
+true median at least 93% of the time under normal, log-normal (sigma 1) and t(3) data, at
+that count and every larger count tested (5-40). Coverage at 20 was 0.938 / 0.938 / 0.944.
 
-MULTIPLE COMPARISONS. A scorecard tests up to 22 metrics for one institution; at 5% about
-one in twenty flags by chance. Benjamini-Hochberg controls the false discovery rate at
-q = 0.05 within each institution's scorecard (the family: that institution's tested
-metrics on the date). Both decisions are reported. **The narrative uses the BH-adjusted
-decision**, because a scorecard is read as a set: a reader acts on "these metrics are
-material for this bank". Without the adjustment, every scorecard would reliably show a
-spurious material finding. The family is per institution, not per deck: a deck comparing
-many institutions answers a separate question for each one.
+PEER SETS. ``gap_test`` compares against the medoid-cluster peer group, the primary and
+explainable one. ``compare`` takes any explicit peer set; ``peers.knn`` builds the
+nearest-neighbour one, used alongside the cluster, never instead of it.
+
+MULTIPLE COMPARISONS. Benjamini-Hochberg at q = 0.05 within each institution's scorecard
+(one peer definition at a time). Raw and adjusted results are both reported; **the narrative
+uses the BH-adjusted significance inside the gate**, because a scorecard is read as a set.
 """
 
 from __future__ import annotations
@@ -59,15 +59,23 @@ from issuer_benchmark.analysis.bootstrap import (
 )
 from issuer_benchmark.analysis.quartiles import quartile_position
 from issuer_benchmark.metrics.aggregate import Coverage
+from issuer_benchmark.metrics.dictionary import METRICS, Unit
 from issuer_benchmark.schema.keys import parse_report_date
 
 __all__ = [
     "ALPHA",
+    "DEFAULT_FLOOR",
     "FDR_Q",
+    "FLOORS",
     "MIN_CONTRIBUTORS",
-    "Decision",
+    "Cell",
     "GapResult",
+    "Significance",
     "benjamini_hochberg",
+    "cell_of",
+    "cluster_peers_of",
+    "compare",
+    "gap_in_units",
     "gap_test",
     "scorecard",
     "underpowered_census",
@@ -76,12 +84,52 @@ __all__ = [
 MIN_CONTRIBUTORS = 20
 ALPHA = 0.05  # two-sided; the interval is the 1 - ALPHA percentile interval
 FDR_Q = 0.05
+# Materiality floor on |gap| / peer IQR (M6.1). 0.5 is the default: in a symmetric peer
+# distribution the quartiles sit half an IQR from the median, so a gap of at least 0.5 IQR
+# puts the institution beyond its peers' middle half, i.e. not a typical peer. 0.25 and 1.0
+# are reported alongside so a reader sees how much the conclusion depends on the floor.
+DEFAULT_FLOOR = 0.5
+FLOORS = (0.25, 0.5, 1.0)
 
 
-class Decision(Enum):
-    MATERIAL = "the interval of the gap excludes 0"
-    NOT_MATERIAL = "the interval of the gap includes 0"
+class Significance(Enum):
+    SIGNIFICANT = "the interval of the gap excludes 0"
+    NOT_SIGNIFICANT = "the interval of the gap includes 0"
     UNDERPOWERED = f"fewer than {MIN_CONTRIBUTORS} contributing peers: no interval produced"
+
+
+class Cell(Enum):
+    """The four outcomes of the materiality gate. Exactly one applies to every tested
+    (institution, metric, peer set). Only SIGNIFICANT_AND_LARGE is "material"."""
+
+    SIGNIFICANT_AND_LARGE = "interval excludes 0 and |gap| / peer IQR >= floor: material"
+    SIGNIFICANT_BUT_SMALL = "interval excludes 0 but |gap| / peer IQR < floor: real, trivial"
+    NOT_SIGNIFICANT = "interval includes 0"
+    UNDERPOWERED = f"fewer than {MIN_CONTRIBUTORS} contributing peers: not tested"
+
+
+def cell_of(significance: Significance, standardized_gap: float | None, floor: float) -> Cell:
+    """The gate: material only when significant AND large."""
+    if significance is Significance.UNDERPOWERED:
+        return Cell.UNDERPOWERED
+    if significance is Significance.NOT_SIGNIFICANT:
+        return Cell.NOT_SIGNIFICANT
+    assert standardized_gap is not None
+    return (
+        Cell.SIGNIFICANT_AND_LARGE if abs(standardized_gap) >= floor else Cell.SIGNIFICANT_BUT_SMALL
+    )
+
+
+def gap_in_units(gap: float, unit: Unit) -> tuple[float, str]:
+    """The gap in reading units: basis points for ratios, percentage points for UBPR
+    percentages, dollars for amounts reported in USD thousands."""
+    if unit is Unit.RATIO:
+        return gap * 10_000, "bp"
+    if unit is Unit.PERCENT:
+        return gap, "pp"
+    if unit is Unit.USD_THOUSANDS:
+        return gap * 1_000, "USD"
+    raise ValueError(f"no reading unit for {unit}")
 
 
 @dataclass(frozen=True)
@@ -91,41 +139,113 @@ class GapResult:
     report_date: pd.Timestamp
     value: float
     coverage: Coverage
-    decision: Decision
+    significance: Significance
+    peer_set: str = "cluster"
     peer_median: float | None = None
     gap: float | None = None
+    peer_iqr: float | None = None
+    standardized_gap: float | None = None  # gap / IQR; +-inf when the IQR is 0 and gap != 0
     interval: tuple[float, float] | None = None
     p_value: float | None = None
     rank: float | None = None
     quartile: int | None = None
     rank_interval: tuple[float, float] | None = None
 
+    def cell(self, floor: float = DEFAULT_FLOOR) -> Cell:
+        return cell_of(self.significance, self.standardized_gap, floor)
 
-def _peers(
-    results: pd.DataFrame, groups: pd.Series, rssd_id: int, metric: str, date: pd.Timestamp
-) -> tuple[float, str | None, np.ndarray, Coverage]:
+
+def _metric_rows(results: pd.DataFrame, metric: str, date: pd.Timestamp) -> pd.DataFrame:
     rows = results[(results["metric"] == metric) & (results["report_date"] == date)]
-    rows = rows.set_index("rssd_id")
-    if rssd_id not in rows.index:
-        raise KeyError(f"{rssd_id} has no {metric} row on {date.date()}")
+    return rows.set_index("rssd_id")
+
+
+def cluster_peers_of(groups: pd.Series, rssd_id: int) -> pd.Index:
+    """The other members of the institution's medoid-cluster peer group."""
     if rssd_id not in groups.index:
         raise KeyError(f"{rssd_id} is not in any peer group")
     members = groups.index[(groups == groups.loc[rssd_id]).to_numpy()]
-    peers = rows.reindex(members.drop(rssd_id))
-    value = peers["value"].astype("Float64")
-    reason = peers["null_reason"].astype("object")
-    contributing = value.notna().to_numpy()
-    not_eligible = (reason == "NOT_APPLICABLE").to_numpy() & ~contributing
-    cov = Coverage(
-        contributing=int(contributing.sum()),
-        eligible_not_contributing=int((~contributing & ~not_eligible).sum()),
-        not_eligible=int(not_eligible.sum()),
-    )
+    return members.drop(rssd_id)
+
+
+def compare(
+    results: pd.DataFrame,
+    rssd_id: int,
+    metric: str,
+    report_date: object,
+    peer_ids: pd.Index,
+    *,
+    seed: int,
+    resamples: int = DEFAULT_RESAMPLES,
+    peer_set: str = "cluster",
+    coverage: Coverage | None = None,
+) -> GapResult | str:
+    """The gate for one (institution, metric, date) against an explicit peer set. Returns
+    the institution's null reason (a string) if it has no value of its own.
+
+    ``coverage`` may be supplied by a peer definition that already chose its contributors
+    (kNN); otherwise it is computed over ``peer_ids``.
+    """
+    date = parse_report_date(report_date)
+    rows = _metric_rows(results, metric, date)
+    if rssd_id not in rows.index:
+        raise KeyError(f"{rssd_id} has no {metric} row on {date.date()}")
+    if rssd_id in peer_ids:
+        raise ValueError("an institution is never its own peer")
     own = rows["value"].astype("Float64").to_numpy(dtype="float64", na_value=np.nan)
-    own_value = float(own[rows.index.get_loc(rssd_id)])
-    own_reason = None if not np.isnan(own_value) else str(rows["null_reason"].loc[rssd_id])
-    vals = value[contributing].to_numpy(dtype="float64")
-    return own_value, own_reason, vals, cov
+    value = float(own[rows.index.get_loc(rssd_id)])
+    if np.isnan(value):
+        return str(rows["null_reason"].loc[rssd_id])
+    peers = rows.reindex(peer_ids)
+    vals = peers["value"].astype("Float64")
+    contributing = vals.notna().to_numpy()
+    if coverage is None:
+        reason = peers["null_reason"].astype("object")
+        not_eligible = (reason == "NOT_APPLICABLE").to_numpy() & ~contributing
+        coverage = Coverage(
+            contributing=int(contributing.sum()),
+            eligible_not_contributing=int((~contributing & ~not_eligible).sum()),
+            not_eligible=int(not_eligible.sum()),
+        )
+    x = vals[contributing].to_numpy(dtype="float64")
+    if x.size < MIN_CONTRIBUTORS:
+        return GapResult(
+            rssd_id, metric, date, value, coverage, Significance.UNDERPOWERED, peer_set
+        )
+    rng = rng_for(seed, rssd_id, metric, date.date())
+    gaps = value - bootstrap_medians(x, rng, resamples)
+    interval = percentile_interval(gaps, 1 - ALPHA)
+    p = min(1.0, 2 * min(float((gaps <= 0).mean()), float((gaps >= 0).mean())))
+    median = float(np.median(x))
+    q1, q3 = np.quantile(x, [0.25, 0.75])
+    iqr = float(q3 - q1)
+    gap = value - median
+    if iqr > 0:
+        std_gap = gap / iqr
+    else:  # no spread in the peers' middle half: any nonzero gap is large relative to it
+        std_gap = 0.0 if gap == 0 else float(np.sign(gap) * np.inf)
+    pos = quartile_position(
+        value, x, rng_for(seed, "rank", rssd_id, metric, date.date()), resamples
+    )
+    significant = interval[0] > 0 or interval[1] < 0
+    return GapResult(
+        rssd_id,
+        metric,
+        date,
+        value,
+        coverage,
+        Significance.SIGNIFICANT if significant else Significance.NOT_SIGNIFICANT,
+        peer_set,
+        peer_median=median,
+        gap=gap,
+        peer_iqr=iqr,
+        standardized_gap=std_gap,
+        interval=interval,
+        p_value=p,
+        rank=pos.rank,
+        quartile=pos.quartile,
+        rank_interval=pos.rank_interval,
+    )
 
 
 def gap_test(
@@ -138,38 +258,15 @@ def gap_test(
     seed: int,
     resamples: int = DEFAULT_RESAMPLES,
 ) -> GapResult | str:
-    """The gate for one (institution, metric, date). Returns the institution's null reason
-    (a string) if it has no value of its own: there is nothing to test."""
-    date = parse_report_date(report_date)
-    value, own_reason, peers, cov = _peers(results, groups, rssd_id, metric, date)
-    if own_reason is not None:
-        return own_reason
-    if cov.contributing < MIN_CONTRIBUTORS:
-        return GapResult(rssd_id, metric, date, value, cov, Decision.UNDERPOWERED)
-    rng = rng_for(seed, rssd_id, metric, date.date())
-    medians = bootstrap_medians(peers, rng, resamples)
-    gaps = value - medians
-    interval = percentile_interval(gaps, 1 - ALPHA)
-    below, above = float((gaps <= 0).mean()), float((gaps >= 0).mean())
-    p = min(1.0, 2 * min(below, above))
-    material = interval[0] > 0 or interval[1] < 0
-    pos = quartile_position(
-        value, peers, rng_for(seed, "rank", rssd_id, metric, date.date()), resamples
-    )
-    return GapResult(
+    """The gate against the institution's medoid-cluster peer group (the primary peers)."""
+    return compare(
+        results,
         rssd_id,
         metric,
-        date,
-        value,
-        cov,
-        Decision.MATERIAL if material else Decision.NOT_MATERIAL,
-        peer_median=float(np.median(peers)),
-        gap=float(value - np.median(peers)),
-        interval=interval,
-        p_value=p,
-        rank=pos.rank,
-        quartile=pos.quartile,
-        rank_interval=pos.rank_interval,
+        report_date,
+        cluster_peers_of(groups, rssd_id),
+        seed=seed,
+        resamples=resamples,
     )
 
 
@@ -196,6 +293,72 @@ def benjamini_hochberg(p_values: np.ndarray, q: float = FDR_Q) -> tuple[np.ndarr
     return rejected, adjusted
 
 
+def scorecard_from(
+    gap_results: list[tuple[str, GapResult | str]],
+    *,
+    floors: tuple[float, ...] = FLOORS,
+    q: float = FDR_Q,
+) -> pd.DataFrame:
+    """Rows for one institution and one peer definition: significance raw and after
+    Benjamini-Hochberg, effect size in reading units and standardized, and the four-cell
+    gate at every floor, raw and after BH. The BH family is the metrics tested here."""
+    rows: list[dict[str, object]] = []
+    for metric, r in gap_results:
+        if isinstance(r, str):
+            rows.append({"metric": metric, "significance_raw": "NO_VALUE", "null_reason": r})
+            continue
+        row: dict[str, object] = {
+            "metric": metric,
+            "peer_set": r.peer_set,
+            "value": r.value,
+            "contributing": r.coverage.contributing,
+            "eligible_not_contributing": r.coverage.eligible_not_contributing,
+            "not_eligible": r.coverage.not_eligible,
+            "significance_raw": r.significance.name,
+        }
+        if r.gap is not None:
+            # A metric outside the dictionary has no declared unit: standardized gap only.
+            units, label = (
+                gap_in_units(r.gap, METRICS[metric].unit) if metric in METRICS else (np.nan, "")
+            )
+            row |= {
+                "peer_median": r.peer_median,
+                "gap": r.gap,
+                "gap_in_units": units,
+                "units": label,
+                "peer_iqr": r.peer_iqr,
+                "standardized_gap": r.standardized_gap,
+                "ci_low": r.interval[0] if r.interval else None,
+                "ci_high": r.interval[1] if r.interval else None,
+                "p_value": r.p_value,
+                "rank": r.rank,
+                "quartile": r.quartile,
+            }
+        rows.append(row)
+    out = pd.DataFrame(rows)
+    tested = out["significance_raw"].isin(
+        [Significance.SIGNIFICANT.name, Significance.NOT_SIGNIFICANT.name]
+    )
+    out["p_adjusted"] = np.nan
+    out["significance_bh"] = out["significance_raw"]
+    if tested.any():
+        rejected, adjusted = benjamini_hochberg(out.loc[tested, "p_value"].to_numpy(), q)
+        out.loc[tested, "p_adjusted"] = adjusted
+        out.loc[tested, "significance_bh"] = np.where(
+            rejected, Significance.SIGNIFICANT.name, Significance.NOT_SIGNIFICANT.name
+        )
+    std = out["standardized_gap"] if "standardized_gap" in out else pd.Series(np.nan, out.index)
+    for f in floors:
+        for kind in ("raw", "bh"):
+            out[f"cell_{kind}_{f:g}"] = [
+                "NO_VALUE"
+                if s == "NO_VALUE"
+                else cell_of(Significance[s], None if pd.isna(g) else float(g), f).name
+                for s, g in zip(out[f"significance_{kind}"], std, strict=True)
+            ]
+    return out
+
+
 def scorecard(
     results: pd.DataFrame,
     groups: pd.Series,
@@ -206,46 +369,17 @@ def scorecard(
     seed: int,
     resamples: int = DEFAULT_RESAMPLES,
     q: float = FDR_Q,
+    floors: tuple[float, ...] = FLOORS,
 ) -> pd.DataFrame:
-    """One institution's scorecard: per metric the raw decision and the BH-adjusted one.
-
-    The BH family is the metrics tested for this institution (not underpowered, and with a
-    value of its own). UNDERPOWERED stays UNDERPOWERED under both decisions.
-    """
-    rows: list[dict[str, object]] = []
-    for metric in metrics:
-        r = gap_test(results, groups, rssd_id, metric, report_date, seed=seed, resamples=resamples)
-        if isinstance(r, str):
-            rows.append({"metric": metric, "decision_raw": "NO_VALUE", "null_reason": r})
-            continue
-        rows.append(
-            {
-                "metric": metric,
-                "value": r.value,
-                "peer_median": r.peer_median,
-                "gap": r.gap,
-                "ci_low": None if r.interval is None else r.interval[0],
-                "ci_high": None if r.interval is None else r.interval[1],
-                "p_value": r.p_value,
-                "rank": r.rank,
-                "quartile": r.quartile,
-                "contributing": r.coverage.contributing,
-                "eligible_not_contributing": r.coverage.eligible_not_contributing,
-                "not_eligible": r.coverage.not_eligible,
-                "decision_raw": r.decision.name,
-            }
-        )
-    out = pd.DataFrame(rows)
-    tested = out["decision_raw"].isin([Decision.MATERIAL.name, Decision.NOT_MATERIAL.name])
-    out["p_adjusted"] = np.nan
-    out["decision_bh"] = out["decision_raw"]
-    if tested.any():
-        rejected, adjusted = benjamini_hochberg(out.loc[tested, "p_value"].to_numpy(), q)
-        out.loc[tested, "p_adjusted"] = adjusted
-        out.loc[tested, "decision_bh"] = np.where(
-            rejected, Decision.MATERIAL.name, Decision.NOT_MATERIAL.name
-        )
-    return out
+    """One institution's scorecard against its medoid-cluster peers."""
+    return scorecard_from(
+        [
+            (m, gap_test(results, groups, rssd_id, m, report_date, seed=seed, resamples=resamples))
+            for m in metrics
+        ],
+        floors=floors,
+        q=q,
+    )
 
 
 def underpowered_census(

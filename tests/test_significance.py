@@ -9,7 +9,7 @@ import pytest
 from issuer_benchmark.analysis.significance import (
     ALPHA,
     MIN_CONTRIBUTORS,
-    Decision,
+    Significance,
     benjamini_hochberg,
     gap_test,
     scorecard,
@@ -28,8 +28,8 @@ def _panel(peer_values: np.ndarray, target_value: float | None, target: int = 10
     return results_frame(values), one_group(ids), target
 
 
-def test_there_are_exactly_three_decisions() -> None:
-    assert {d.name for d in Decision} == {"MATERIAL", "NOT_MATERIAL", "UNDERPOWERED"}
+def test_significance_has_exactly_three_states() -> None:
+    assert {d.name for d in Significance} == {"SIGNIFICANT", "NOT_SIGNIFICANT", "UNDERPOWERED"}
 
 
 # 1 --------------------------------------------------------------------------------------
@@ -38,7 +38,7 @@ def test_a_known_injected_gap_is_flagged() -> None:
     results, groups, target = _panel(peers, 10.0 + 1.5)  # 0.75 sd above the median
     r = gap_test(results, groups, target, "m", DATE, seed=1)
     assert not isinstance(r, str)
-    assert r.decision is Decision.MATERIAL and r.interval[0] > 0
+    assert r.significance is Significance.SIGNIFICANT and r.interval[0] > 0
     assert r.gap == pytest.approx(11.5 - np.median(peers))
     assert r.quartile == 4 and r.p_value < ALPHA
 
@@ -54,7 +54,7 @@ def test_false_positive_rate_without_a_gap_is_near_nominal() -> None:
         results, groups, target = _panel(peers, 1.0)
         r = gap_test(results, groups, target, "m", DATE, seed=run, resamples=2000)
         assert not isinstance(r, str)
-        flagged += r.decision is Decision.MATERIAL
+        flagged += r.significance is Significance.SIGNIFICANT
     lo, hi = wilson(flagged, runs)
     rate = flagged / runs
     print(f"\nfalse-positive rate {rate:.3f} (95% Wilson interval {lo:.3f}-{hi:.3f}), {runs} runs")
@@ -67,12 +67,15 @@ def test_a_small_peer_group_is_underpowered_not_wide_and_not_not_material() -> N
     results, groups, target = _panel(peers, 5.0)  # an obvious gap, if there were power
     r = gap_test(results, groups, target, "m", DATE, seed=1)
     assert not isinstance(r, str)
-    assert r.decision is Decision.UNDERPOWERED
+    assert r.significance is Significance.UNDERPOWERED
     assert r.interval is None and r.p_value is None and r.peer_median is None
     assert r.coverage.contributing == MIN_CONTRIBUTORS - 1
     enough = np.random.default_rng(4).normal(0, 1, MIN_CONTRIBUTORS)
     results, groups, target = _panel(enough, 5.0)
-    assert gap_test(results, groups, target, "m", DATE, seed=1).decision is Decision.MATERIAL
+    assert (
+        gap_test(results, groups, target, "m", DATE, seed=1).significance
+        is Significance.SIGNIFICANT
+    )
 
 
 # 6 --------------------------------------------------------------------------------------
@@ -105,7 +108,7 @@ def test_a_threshold_gated_metric_resamples_only_disclosers_and_reports_coverage
         DATE,
         seed=1,
     )
-    assert not isinstance(r2, str) and r2.decision is Decision.UNDERPOWERED
+    assert not isinstance(r2, str) and r2.significance is Significance.UNDERPOWERED
 
 
 def test_an_institution_without_a_value_is_not_tested() -> None:
@@ -130,8 +133,8 @@ def test_benjamini_hochberg_on_a_hand_computed_case() -> None:
 
 
 def test_scorecard_reports_raw_and_adjusted_decisions() -> None:
-    """22 metrics, no true gap anywhere: BH must flag no more than the raw decisions do,
-    and an underpowered metric stays underpowered under both."""
+    """22 metrics, no true gap anywhere: BH must flag no more than the raw significance
+    does, and an underpowered metric stays underpowered under both."""
     rng = np.random.default_rng(9)
     target, peers = 10_000, list(range(1, 81))
     frames = []
@@ -150,11 +153,11 @@ def test_scorecard_reports_raw_and_adjusted_decisions() -> None:
     card = scorecard(
         results, groups, target, DATE, [f"m{k}" for k in range(22)] + ["small"], seed=3
     )
-    raw = (card["decision_raw"] == "MATERIAL").sum()
-    adj = (card["decision_bh"] == "MATERIAL").sum()
+    raw = (card["significance_raw"] == "SIGNIFICANT").sum()
+    adj = (card["significance_bh"] == "SIGNIFICANT").sum()
     assert adj <= raw
     small = card.set_index("metric").loc["small"]
-    assert small["decision_raw"] == small["decision_bh"] == "UNDERPOWERED"
+    assert small["significance_raw"] == small["significance_bh"] == "UNDERPOWERED"
     again = scorecard(
         results, groups, target, DATE, [f"m{k}" for k in range(22)] + ["small"], seed=3
     )
