@@ -29,8 +29,16 @@ from issuer_benchmark.schema.panel import (
 from issuer_benchmark.sources import call_report, tccp, ubpr, y9c
 from issuer_benchmark.sources.base import Cache, RefreshPolicy, RunManifest
 
+# The project's target quarter (M4.1). On the FFIEC 051, which 76% of Call Report filers use
+# (3,327 of 4,394 at 2025-12-31), Schedule RI-E items 1 and 2, interchange among them, are
+# collected only in the December report (FFIEC 051 General Instructions). Interchange is
+# therefore an annual series for most of the population, and any non-December quarter is
+# blind to it. See docs/methodology.md.
+TARGET_QUARTER = "2025-12-31"
+
 __all__ = [
     "CONSOLIDATION_TOLERANCE",
+    "TARGET_QUARTER",
     "QuarterLoad",
     "assemble_bank_quarters",
     "check_consolidation",

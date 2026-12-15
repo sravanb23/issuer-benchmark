@@ -584,15 +584,63 @@ def test_form_scope_of_call_report_fields() -> None:
 def test_interchange_yield_declares_card_loan_eligibility_and_its_bias() -> None:
     m = METRICS["interchange_yield"]
     assert m.eligibility is not None
-    (c,) = m.eligibility.conditions
-    assert (c.subject, c.operator, c.value) == ("cr_avg_card_loans", Operator.GT, 0)
-    assert c.subject in m.source_fields
+    nonzero, size, share = m.eligibility.conditions
+    assert (nonzero.subject, nonzero.operator, nonzero.value) == (
+        "cr_avg_card_loans",
+        Operator.GT,
+        0,
+    )
+    assert all(c.subject in m.source_fields for c in m.eligibility.conditions)
     assert "cr_avg_card_loans" in m.eligibility.text and "[>]" in m.eligibility.text
     assert "Bank card" in m.label and "credit card" in m.label
     for phrase in ("debit", "upward-biased", "bias grows as card share falls"):
         assert phrase in m.notes, phrase
     others = [k for k, x in METRICS.items() if x.eligibility is not None]
     assert others == ["interchange_yield"]
+
+
+def test_interchange_materiality_floor_is_two_parameterised_conditions() -> None:
+    """M4.1: card_loans >= floor AND card_loans >= share * total loans, built from the
+    INTERCHANGE_FLOOR parameters through Condition objects (no special case anywhere)."""
+    from issuer_benchmark.metrics.dictionary import (
+        INTERCHANGE_FLOOR,
+        MaterialityFloor,
+        interchange_eligibility,
+    )
+
+    m = METRICS["interchange_yield"]
+    assert m.eligibility == interchange_eligibility(INTERCHANGE_FLOOR)
+    assert INTERCHANGE_FLOOR == MaterialityFloor(
+        card_loans_usd_thousands=100_000, card_share_of_loans=Fraction(5, 100)
+    )
+    _, size, share = m.eligibility.conditions
+    assert (size.subject, size.operator, size.unit) == (
+        "cr_card_loans",
+        Operator.GE,
+        ThresholdUnit.USD_THOUSANDS,
+    )
+    assert size.value == INTERCHANGE_FLOOR.card_loans_usd_thousands
+    assert (share.subject, share.operator, share.unit, share.of_field) == (
+        "cr_card_loans",
+        Operator.GE,
+        ThresholdUnit.SHARE_OF_FIELD,
+        "cr_total_loans_and_leases",
+    )
+    assert share.value == INTERCHANGE_FLOOR.card_share_of_loans
+    other = interchange_eligibility(MaterialityFloor(250_000, Fraction(1, 10)))
+    assert other != m.eligibility and "$250,000,000" in other.text and "10 percent" in other.text
+    assert m.eligibility.text in m.notes  # the notes carry the rendered conditions
+    assert m.formula == "cr_interchange_fees / cr_avg_card_loans"  # the formula is unchanged
+
+
+def test_interchange_notes_record_f555_as_a_net_line_and_031_scope() -> None:
+    notes = METRICS["interchange_yield"].notes
+    for phrase in ("net line", "-1.0%", "-2.3%", "+21%", "never filtered, winsorized"):
+        assert phrase in notes, phrase
+    for key in ("interchange_yield", "card_interest_yield", "card_net_chargeoff_rate"):
+        n = METRICS[key].notes
+        assert "FFIEC 031 scope" in n and "80 FFIEC 031 filers" in n, key
+        assert "Capital One NA 3.0%" in n and "Citibank NA 3.7%" in n, key
 
 
 def test_eligibility_must_reference_the_metrics_own_fields() -> None:

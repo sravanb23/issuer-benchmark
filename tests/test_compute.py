@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from issuer_benchmark.metrics import METRICS, Periodicity
 from issuer_benchmark.metrics.compute import MetricResults, compute_metrics, formula_fields
-from issuer_benchmark.metrics.disclosure import NullReason
+from issuer_benchmark.metrics.dictionary import INTERCHANGE_FLOOR
+from issuer_benchmark.metrics.disclosure import NullReason, eligibility_status
 from issuer_benchmark.schema import FIELDS, FilingForm
 from tests.synthetic import GeneratorConfig, GroundTruth, SyntheticPanel, generate
 
@@ -47,13 +50,16 @@ def test_non_discloser_interchange_yield_is_null_and_threshold_gated(
     bank = panel.bank_quarters
     m = _metric(results, "interchange_yield", bank)
     withheld = ~truth.rows[f"reported__{IC}"].to_numpy()
-    eligible = bank["cr_avg_card_loans"].to_numpy("float64") > 0  # M3.1 eligibility
+    # Eligibility comes from the metric itself (M4.1 materiality floor), never restated.
+    eligible = eligibility_status(METRICS["interchange_yield"].eligibility, bank).to_numpy(
+        dtype=bool, na_value=False
+    )
     assert (withheld & eligible).any()
     assert m.loc[withheld, "value"].isna().all()
     gated = withheld & eligible
     assert (m.loc[gated, "null_reason"] == NullReason.THRESHOLD_GATED.name).all()
     assert m.loc[gated, "null_detail"].str.contains(f"{IC}:THRESHOLD_GATED").all()
-    # Without card loans the metric is not meaningful: NOT_APPLICABLE, not a non-discloser.
+    # Below the floor the metric is not meaningful: NOT_APPLICABLE, not a non-discloser.
     assert (m.loc[withheld & ~eligible, "null_reason"] == NullReason.NOT_APPLICABLE.name).all()
     assert not (m["value"] == 0).any(), "a gated interchange must never read as zero"
 
@@ -210,6 +216,15 @@ def test_injected_interchange_reproduces_the_exact_yield() -> None:
     row = int(np.flatnonzero(q2 & bank[IC].notna().to_numpy())[0])
     bank.loc[row, IC] = 500
     bank.loc[row, "cr_avg_card_loans"] = 10_000
+    # Make the row clear the materiality floor, from the floor's own parameters, keeping
+    # card loans <= total loans <= total assets.
+    floor = INTERCHANGE_FLOOR
+    loans = int(bank.loc[row, "cr_total_loans_and_leases"])
+    cards = max(floor.card_loans_usd_thousands, math.ceil(loans * floor.card_share_of_loans))
+    loans = max(loans, cards)
+    bank.loc[row, "cr_card_loans"] = cards
+    bank.loc[row, "cr_total_loans_and_leases"] = loans
+    bank.loc[row, "cr_total_assets"] = max(int(bank.loc[row, "cr_total_assets"]), loans)
     m = _metric(compute_metrics(bank), "interchange_yield", bank)
     assert float(m.loc[row, "value"]) == 500 * (4 / 2) / 10_000  # exactly 0.2
 

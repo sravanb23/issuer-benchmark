@@ -15,6 +15,7 @@ from pathlib import Path
 from issuer_benchmark import __version__
 from issuer_benchmark.metrics import METRICS, Family, by_family
 from issuer_benchmark.schema import FIELDS, Verification
+from issuer_benchmark.sources import TARGET_QUARTER
 
 DEFAULT_METRICS_DOC = Path("docs") / "metrics.md"
 
@@ -209,7 +210,11 @@ def build_parser() -> argparse.ArgumentParser:
     docs.set_defaults(func=_cmd_docs)
 
     load = sub.add_parser("load", help="load one report date from all four sources")
-    load.add_argument("--date", required=True, help="report date, e.g. 2025-12-31")
+    load.add_argument(
+        "--date",
+        default=TARGET_QUARTER,
+        help=f"report date (default: target quarter {TARGET_QUARTER}; see docs/methodology.md)",
+    )
     load.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
     load.add_argument("--offline", action="store_true", help="never fetch; use the cache only")
     load.add_argument(

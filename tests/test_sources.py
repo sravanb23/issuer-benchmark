@@ -48,7 +48,13 @@ from issuer_benchmark.sources.call_report import (
     code_for,
     parse_call_report,
 )
-from issuer_benchmark.sources.tccp import parse_tccp
+from issuer_benchmark.sources.tccp import (
+    MAPPED_BASES,
+    confirmed_mapping,
+    crosswalk_coverage,
+    load_crosswalk,
+    parse_tccp,
+)
 from issuer_benchmark.sources.ubpr import parse_ubpr
 from issuer_benchmark.sources.y9c import parse_relationships, parse_y9c
 from tests.synthetic import generate
@@ -233,14 +239,22 @@ def test_blank_foreign_office_items_on_the_031_become_zero_only_with_evidence(
 
 def test_a_stored_zero_interchange_is_never_a_disclosed_amount(bank: pd.DataFrame) -> None:
     raw = bank.set_index("rssd_id")
-    assert raw.at[TERRABANK, "cr_interchange_fees"] == 0  # CDR zero-fill on the 051
-    assert raw.at[TERRABANK, "cr_avg_card_loans"] > 0
     r = compute_metrics(bank).for_metric("interchange_yield").set_index("rssd_id")
-    assert pd.isna(r.at[TERRABANK, "value"])
-    assert r.at[TERRABANK, "null_reason"] == NullReason.THRESHOLD_GATED.name
+    # JPMorgan Chase Bank stores 0 in F555 on a $216 billion card book: eligible, so the 0 is
+    # read as 'not itemized' (THRESHOLD_GATED), never as a 0% yield.
+    assert raw.at[JPM, "cr_interchange_fees"] == 0
+    assert pd.isna(r.at[JPM, "value"])
+    assert r.at[JPM, "null_reason"] == NullReason.THRESHOLD_GATED.name
+    # TerraBank's 0 is the CDR's 051 zero-fill; its token card book is below the floor.
+    assert raw.at[TERRABANK, "cr_interchange_fees"] == 0
+    assert r.at[TERRABANK, "null_reason"] == NullReason.NOT_APPLICABLE.name
     assert r.at[FINEMARK, "null_reason"] == NullReason.NOT_APPLICABLE.name  # no card loans
-    assert pd.notna(r.at[FIRST_HORIZON, "value"])
-    assert r.at[CITI, "value"] < 0  # Citibank reports interchange as a net loss
+    # First Horizon discloses interchange, but its card book is 0.1% of loans: below floor.
+    assert pd.notna(raw.at[FIRST_HORIZON, "cr_interchange_fees"])
+    assert r.at[FIRST_HORIZON, "null_reason"] == NullReason.NOT_APPLICABLE.name
+    assert pd.notna(r.at[CAPONE, "value"]) and pd.notna(r.at[SYNCHRONY, "value"])
+    # Negative values stay in: Citibank's is a real reported net loss.
+    assert r.at[CITI, "value"] < 0
 
 
 def test_ubpr_selects_the_quarter_and_keeps_blank_ratios_null() -> None:
@@ -489,3 +503,92 @@ def test_full_real_quarter_end_to_end() -> None:
     matched = q.holding_companies["hc_match"] == HcMatch.MATCHED.name
     assert 300 <= q.y9c.y9c_filers <= 500  # Y-9C filers, not the 1,000-1,500 once expected
     assert matched.sum() < len(q.bank_quarters) / 2  # most banks have no Y-9C parent
+
+
+# ---- M4.1: validator relaxations, each pinned to the real filing that forced it ----------
+# If the validator is ever tightened again, these fail and name the real bank it would
+# reject, instead of real filings being silently refused.
+EASTERN_MICHIGAN, GRAND_SAVINGS_BANK, BMO_HARRIS_CENTRAL = 643340, 732178, 3353154
+
+
+def test_validator_accepts_a_blank_ubpr_ratio_as_ffiec_publishes_it(bank: pd.DataFrame) -> None:
+    """Eastern Michigan Bank: FFIEC leaves its 2025-12-31 efficiency ratio blank (beside a 0.0
+    net interest margin). A required-UBPR rule would reject the real panel."""
+    row = bank.set_index("rssd_id").loc[EASTERN_MICHIGAN]
+    assert pd.isna(row["ubpr_efficiency_ratio"])
+    validate_bank_quarters(bank)
+
+
+def test_validator_accepts_same_named_tccp_products() -> None:
+    """CFPB lists same-named product variants as separate rows (First National Bank of
+    Omaha's three 'JAL USA Mastercard' rows) and one exact duplicate (Barclays' 'Wyndham
+    Rewards Earner Card'). A uniqueness rule on (institution, product, date) would reject
+    the real release."""
+    t = parse_tccp(TCCP).frame
+    key = ["tccp_institution_name", "tccp_product_name", "tccp_report_date"]
+    dupes = t[t.duplicated(key, keep=False)]
+    assert set(dupes["tccp_institution_name"]) >= {
+        "First National Bank Of Omaha",
+        "Barclays Bank Delaware",
+    }
+    validate_tccp_products(t)
+
+
+@pytest.mark.parametrize(
+    ("rssd", "field"),
+    [
+        (GRAND_SAVINGS_BANK, "cr_interest_income_card_loans"),  # -17 thousand
+        (BMO_HARRIS_CENTRAL, "cr_total_noninterest_expense"),  # -41 thousand
+    ],
+)
+def test_validator_accepts_real_negative_amounts(bank: pd.DataFrame, rssd: int, field: str) -> None:
+    """Each was filed negative at 2025-12-31 by one bank (reversals exceeding the year's
+    accruals). A non-negativity rule on these fields would reject a real filing."""
+    assert bank.set_index("rssd_id").at[rssd, field] < 0
+    validate_bank_quarters(bank)
+
+
+# ---- M4.1: TCCP crosswalk ----------------------------------------------------------------
+def test_committed_crosswalk_is_valid_and_covers_every_tccp_institution() -> None:
+    cw = load_crosswalk()
+    assert len(cw) == 195
+    assert set(parse_tccp(TCCP).frame["tccp_institution_name"]) <= set(cw["tccp_institution_name"])
+    counts = cw.groupby(["match_basis", "status"]).size().to_dict()
+    assert counts[("unmatched_credit_union", "confirmed")] == 152
+    assert sum(n for (b, s), n in counts.items() if b in MAPPED_BASES and s == "confirmed") == 42
+    assert counts[("name_and_location", "proposed")] == 1  # Century Bank: low confidence
+
+
+def test_only_confirmed_rows_map_and_unmatched_rows_stay_unmatched() -> None:
+    cw = load_crosswalk()
+    mapping = confirmed_mapping(cw)
+    assert mapping["Synchrony Financial"] == SYNCHRONY  # holding company -> its card bank
+    assert mapping["Citizens Bank, National Association"] == 3303298
+    assert "Century Bank" not in mapping  # proposed, not confirmed
+    assert "Navy Federal Credit Union" not in mapping  # credit union: outside the Call Report
+    assert all(cw.set_index("tccp_institution_name").loc[list(mapping), "status"] == "confirmed")
+
+
+def test_crosswalk_rows_must_carry_evidence_and_confirmation(tmp_path: Path) -> None:
+    cw = load_crosswalk()
+    for column, value, message in (
+        ("evidence", "", "without evidence"),
+        ("confirmed_by", "", "without confirmed_by"),
+        ("rssd_id", "", "without a numeric rssd_id"),
+    ):
+        bad = cw.copy()
+        bad.loc[bad["tccp_institution_name"] == "Synchrony Financial", column] = value
+        path = tmp_path / f"{column}.csv"
+        bad.to_csv(path, index=False)
+        with pytest.raises(ValueError, match=message):
+            load_crosswalk(path)
+
+
+def test_crosswalk_coverage_is_reported_on_card_loans(bank: pd.DataFrame) -> None:
+    cw = load_crosswalk()
+    names = parse_tccp(TCCP).frame["tccp_institution_name"]
+    cov = crosswalk_coverage(cw, names, bank)
+    assert cov.tccp_institutions == names.nunique()
+    assert 0 < cov.card_loan_share_confirmed <= 1
+    with pytest.raises(KeyError, match="absent from the crosswalk"):
+        crosswalk_coverage(cw, ["Not A Surveyed Bank"], bank)

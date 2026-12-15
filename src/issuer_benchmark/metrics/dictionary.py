@@ -20,6 +20,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 from types import MappingProxyType
 
 from issuer_benchmark.schema.fields import (
@@ -37,12 +38,15 @@ __all__ = [
     "Disclosure",
     "Eligibility",
     "Family",
+    "INTERCHANGE_FLOOR",
+    "MaterialityFloor",
     "Metric",
     "Periodicity",
     "Source",
     "Unit",
     "by_family",
     "by_source",
+    "interchange_eligibility",
 ]
 
 _SNAKE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
@@ -178,6 +182,79 @@ _AVG_IB_LIABILITIES = (
     "cr_avg_other_borrowed_money",
 )
 
+
+@dataclass(frozen=True)
+class MaterialityFloor:
+    """How large a card business must be for interchange_yield to be meaningful.
+
+    M4 found that on the real 2025-12-31 panel, below a material card book the ratio is
+    debit interchange over a token card balance (median yield 99%; rank correlation with
+    card share -0.77). Both thresholds are parameters; the eligibility conditions are built
+    from them, so the rendered prose and the evaluator always agree with the values used.
+    """
+
+    card_loans_usd_thousands: int  # cr_card_loans, end of quarter
+    card_share_of_loans: Fraction  # cr_card_loans / cr_total_loans_and_leases
+
+    def __post_init__(self) -> None:
+        if self.card_loans_usd_thousands < 0:
+            raise ValueError("card_loans_usd_thousands must be >= 0")
+        if not 0 < self.card_share_of_loans < 1:
+            raise ValueError("card_share_of_loans must be a Fraction in (0, 1)")
+
+
+INTERCHANGE_FLOOR = MaterialityFloor(
+    card_loans_usd_thousands=100_000, card_share_of_loans=Fraction(5, 100)
+)
+
+
+def interchange_eligibility(floor: MaterialityFloor = INTERCHANGE_FLOOR) -> Eligibility:
+    """interchange_yield's eligibility for a given floor: a non-zero average card book (the
+    denominator) and a card business that clears both floor thresholds."""
+    every_form = frozenset(FilingForm)
+    return Eligibility(
+        conditions=(
+            Condition(
+                subject="cr_avg_card_loans",
+                operator=Operator.GT,
+                value=0,
+                unit=ThresholdUnit.USD_THOUSANDS,
+                forms=every_form,
+            ),
+            Condition(
+                subject="cr_card_loans",
+                operator=Operator.GE,
+                value=floor.card_loans_usd_thousands,
+                unit=ThresholdUnit.USD_THOUSANDS,
+                forms=every_form,
+            ),
+            Condition(
+                subject="cr_card_loans",
+                operator=Operator.GE,
+                value=floor.card_share_of_loans,
+                unit=ThresholdUnit.SHARE_OF_FIELD,
+                of_field="cr_total_loans_and_leases",
+                forms=every_form,
+            ),
+        )
+    )
+
+
+_INTERCHANGE_ELIGIBILITY = interchange_eligibility()
+
+# FFIEC 031 scope: some card lines are domestic-offices only while others are consolidated.
+_SCOPE_031 = (
+    "FFIEC 031 scope (a limitation to report, not to correct): on the 031 the average card "
+    "balance cr_avg_card_loans (RC-K, RCONB561) and card interest income "
+    "cr_interest_income_card_loans (RI 1.a.(1)(d)(1), under 'loans in domestic offices') "
+    "cover domestic offices only, while cr_card_loans (RCFDB538), the card past-due lines "
+    "(RCFD), charge-offs and recoveries (RI-B Part I 5.a) and interchange (RI-E 1.f) cover "
+    "the consolidated bank. All 80 FFIEC 031 filers report on this basis; the gap matters "
+    "only where card loans sit in foreign offices: at 2025-12-31, 4 of the 80, material at "
+    "two (Capital One NA 3.0% and Citibank NA 3.7% of card loans; JPMorgan Chase Bank 0.1%, "
+    "U.S. Bank $45 thousand). "
+)
+
 _INTERCHANGE_RULE = (
     "Disclosure rule (THRESHOLD_GATED): interchange is not a Call Report line item. It is "
     "folded into Schedule RI item 5.l 'Other noninterest income' (cr_other_noninterest_income, "
@@ -204,21 +281,19 @@ _INTERCHANGE_RULE = (
     "therefore upward-biased for institutions whose debit franchise is large relative to "
     "their card book, and the bias grows as card share falls. F555 is also a consolidated "
     "YTD flow divided by a domestic-offices average balance. "
-    "Eligibility: the metric is meaningful only where the institution has non-zero average "
-    "credit card loans; elsewhere it is NOT_APPLICABLE (not a non-discloser) and is "
-    "excluded from coverage's eligible count."
-)
-
-_INTERCHANGE_ELIGIBILITY = Eligibility(
-    conditions=(
-        Condition(
-            subject="cr_avg_card_loans",
-            operator=Operator.GT,
-            value=0,
-            unit=ThresholdUnit.USD_THOUSANDS,
-            forms=frozenset(FilingForm),
-        ),
-    )
+    "F555 is a net line (a limitation of the source, reported not corrected): it can carry "
+    "contra items such as rewards costs, so its sign and scale differ by issuer. Three large "
+    "card issuers in the same quarter (2025-12-31) show it: Citibank NA -1.0%, Goldman "
+    "Sachs Bank USA -2.3% and American Express NB +21% of average card loans; JPMorgan Chase "
+    "Bank reports 0 on a $216 billion card book (a stored 0 is treated as 'not itemized'). "
+    "Negative values are real reported net losses and stay in: they are never filtered, "
+    "winsorized or replaced by absolute values. "
+    + _SCOPE_031
+    + "Eligibility (materiality floor, parameters in INTERCHANGE_FLOOR): "
+    + _INTERCHANGE_ELIGIBILITY.text
+    + " Elsewhere the metric is NOT_APPLICABLE (not a non-discloser) and is excluded from "
+    "coverage's eligible count. The floor is applied through the eligibility conditions, "
+    "never in the formula."
 )
 
 _SURVEY_GROUPING = (
@@ -320,7 +395,10 @@ _METRICS: tuple[Metric, ...] = (
         notes=(
             "Numerator includes interest, fees and similar charges on card loans. Both numerator "
             "(RIAD B485) and denominator (RCON B561) are domestic-offices measures, so the "
-            "scopes match. Numerator is YTD; denominator is the current-quarter average."
+            "scopes match within this ratio. Numerator is YTD; denominator is the "
+            "current-quarter average. On the FFIEC 031 this domestic-offices card interest "
+            "does not match the consolidated card loans (RCFD B538) used by other card "
+            "metrics: " + _SCOPE_031
         ),
     ),
     Metric(
@@ -328,7 +406,13 @@ _METRICS: tuple[Metric, ...] = (
         label="Bank card + credit card interchange / avg card loans",
         family=Family.REVENUE,
         formula="cr_interchange_fees / cr_avg_card_loans",
-        source_fields=("cr_interchange_fees", "cr_avg_card_loans", "cr_other_noninterest_income"),
+        source_fields=(
+            "cr_interchange_fees",
+            "cr_avg_card_loans",
+            "cr_other_noninterest_income",
+            "cr_card_loans",
+            "cr_total_loans_and_leases",
+        ),
         source=_CR,
         unit=Unit.RATIO,
         periodicity=_ANN,
@@ -382,7 +466,8 @@ _METRICS: tuple[Metric, ...] = (
         notes=(
             "Charge-offs net of recoveries, annualized. RI-B charge-offs and recoveries are "
             "consolidated, while RC-K B561 is a domestic-offices average: for FFIEC 031 filers "
-            "with foreign card portfolios the numerator scope is wider than the denominator."
+            "with foreign card portfolios the numerator scope is wider than the denominator. "
+            + _SCOPE_031
         ),
     ),
     Metric(
