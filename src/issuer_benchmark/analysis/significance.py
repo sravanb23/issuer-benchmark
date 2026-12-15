@@ -21,6 +21,15 @@ For one institution, metric, report date and peer set:
 
   An institution with no value of its own is not tested, and its null reason is reported.
 
+* **Descriptors are not gated** (M6.2). A metric declared ``higher_is_better = None``
+  (total assets, card loans, card share of loans, deposits / assets, allowance coverage)
+  says what kind of bank this is, not how well it performs: JPMorgan at 65 IQRs above its
+  peers' median on total assets is a statement that it is large, not a finding. Such a
+  metric gets no significance, no effect size and no cell. It is reported descriptively
+  (value, peer median, percentile position and quartile, with coverage) and marked
+  DESCRIPTOR in every gate column, so the exclusion is visible rather than silent. It is
+  outside the BH family and outside the underpowered census, because it is never tested.
+
 FLOOR: 0.5 IQR by default. In a symmetric peer distribution the quartiles lie half an IQR
 from the median, so a gap of at least 0.5 IQR places the institution outside its peers'
 middle half: it is not a typical peer on that metric. Results are reported at 0.25, 0.5 and
@@ -73,6 +82,7 @@ __all__ = [
     "Significance",
     "benjamini_hochberg",
     "cell_of",
+    "is_descriptor",
     "cluster_peers_of",
     "compare",
     "gap_in_units",
@@ -96,6 +106,13 @@ class Significance(Enum):
     SIGNIFICANT = "the interval of the gap excludes 0"
     NOT_SIGNIFICANT = "the interval of the gap includes 0"
     UNDERPOWERED = f"fewer than {MIN_CONTRIBUTORS} contributing peers: no interval produced"
+    DESCRIPTOR = "higher_is_better is None: reported descriptively, never gated"
+
+
+def is_descriptor(metric: str) -> bool:
+    """True for a dictionary metric whose direction is declared not meaningful. A metric
+    outside the dictionary has no declaration and is gated."""
+    return metric in METRICS and METRICS[metric].higher_is_better is None
 
 
 class Cell(Enum):
@@ -109,7 +126,10 @@ class Cell(Enum):
 
 
 def cell_of(significance: Significance, standardized_gap: float | None, floor: float) -> Cell:
-    """The gate: material only when significant AND large."""
+    """The gate: material only when significant AND large. A descriptor has no gate
+    outcome, so asking for its cell is an error rather than a default."""
+    if significance is Significance.DESCRIPTOR:
+        raise ValueError("a descriptor (higher_is_better is None) is not gated")
     if significance is Significance.UNDERPOWERED:
         return Cell.UNDERPOWERED
     if significance is Significance.NOT_SIGNIFICANT:
@@ -150,6 +170,10 @@ class GapResult:
     rank: float | None = None
     quartile: int | None = None
     rank_interval: tuple[float, float] | None = None
+
+    @property
+    def gated(self) -> bool:
+        return self.significance is not Significance.DESCRIPTOR
 
     def cell(self, floor: float = DEFAULT_FLOOR) -> Cell:
         return cell_of(self.significance, self.standardized_gap, floor)
@@ -208,6 +232,28 @@ def compare(
             not_eligible=int(not_eligible.sum()),
         )
     x = vals[contributing].to_numpy(dtype="float64")
+    if is_descriptor(metric):
+        # Position only: no gap, no effect size, no interval, no p-value, no cell.
+        if x.size == 0:
+            return GapResult(
+                rssd_id, metric, date, value, coverage, Significance.DESCRIPTOR, peer_set
+            )
+        pos = quartile_position(
+            value, x, rng_for(seed, "rank", rssd_id, metric, date.date()), resamples
+        )
+        return GapResult(
+            rssd_id,
+            metric,
+            date,
+            value,
+            coverage,
+            Significance.DESCRIPTOR,
+            peer_set,
+            peer_median=float(np.median(x)),
+            rank=pos.rank,
+            quartile=pos.quartile,
+            rank_interval=pos.rank_interval,
+        )
     if x.size < MIN_CONTRIBUTORS:
         return GapResult(
             rssd_id, metric, date, value, coverage, Significance.UNDERPOWERED, peer_set
@@ -301,7 +347,10 @@ def scorecard_from(
 ) -> pd.DataFrame:
     """Rows for one institution and one peer definition: significance raw and after
     Benjamini-Hochberg, effect size in reading units and standardized, and the four-cell
-    gate at every floor, raw and after BH. The BH family is the metrics tested here."""
+    gate at every floor, raw and after BH. The BH family is the metrics tested here.
+
+    A descriptor gets a row with value, peer median, rank and quartile, and DESCRIPTOR in
+    every significance and cell column: excluded from the gate, visibly."""
     rows: list[dict[str, object]] = []
     for metric, r in gap_results:
         if isinstance(r, str):
@@ -316,7 +365,9 @@ def scorecard_from(
             "not_eligible": r.coverage.not_eligible,
             "significance_raw": r.significance.name,
         }
-        if r.gap is not None:
+        if not r.gated:
+            row |= {"peer_median": r.peer_median, "rank": r.rank, "quartile": r.quartile}
+        elif r.gap is not None:
             # A metric outside the dictionary has no declared unit: standardized gap only.
             units, label = (
                 gap_in_units(r.gap, METRICS[metric].unit) if metric in METRICS else (np.nan, "")
@@ -351,8 +402,8 @@ def scorecard_from(
     for f in floors:
         for kind in ("raw", "bh"):
             out[f"cell_{kind}_{f:g}"] = [
-                "NO_VALUE"
-                if s == "NO_VALUE"
+                s
+                if s in ("NO_VALUE", Significance.DESCRIPTOR.name)
                 else cell_of(Significance[s], None if pd.isna(g) else float(g), f).name
                 for s, g in zip(out[f"significance_{kind}"], std, strict=True)
             ]
@@ -386,7 +437,10 @@ def underpowered_census(
     results: pd.DataFrame, groups: pd.Series, report_date: object
 ) -> pd.DataFrame:
     """For every (institution, metric) on the date where the institution has a value: how
-    many peers contribute, and whether the pair is underpowered. No bootstrap is run."""
+    many peers contribute, and whether the pair is underpowered. No bootstrap is run.
+
+    Descriptors are listed with ``gated`` False and are never underpowered: they are not
+    tested, so there is no power to lack."""
     date = parse_report_date(report_date)
     r = results[results["report_date"] == date].copy()
     r = r[r["rssd_id"].isin(groups.index)]
@@ -395,5 +449,6 @@ def underpowered_census(
     contributing = r.groupby(["group", "metric"])["has_value"].transform("sum")
     tested = r[r["has_value"]].copy()
     tested["contributing_peers"] = (contributing[r["has_value"]] - 1).astype(int)
-    tested["underpowered"] = tested["contributing_peers"] < MIN_CONTRIBUTORS
-    return tested[["rssd_id", "metric", "group", "contributing_peers", "underpowered"]]
+    tested["gated"] = ~tested["metric"].map(is_descriptor).astype(bool)
+    tested["underpowered"] = tested["gated"] & (tested["contributing_peers"] < MIN_CONTRIBUTORS)
+    return tested[["rssd_id", "metric", "group", "contributing_peers", "gated", "underpowered"]]

@@ -1,4 +1,4 @@
-"""M6/M6.1 on the real quarter: underpowered census, the conjunction gate for megabanks, and
+"""M6/M6.1/M6.2 on the real quarter: underpowered census, the conjunction gate for megabanks, and
 the card specialists against both peer definitions.
 
     python scripts/scorecards.py [--date 2025-12-31]
@@ -38,6 +38,8 @@ MEGABANKS = {852218: "JPMorgan Chase Bank NA", 476810: "Citibank NA", 480228: "B
 SPECIALISTS = {1216022: "Synchrony Bank", 1394676: "American Express NB", 112837: "Capital One NA"}
 SEED = 20261215
 CELLS = ("SIGNIFICANT_AND_LARGE", "SIGNIFICANT_BUT_SMALL", "NOT_SIGNIFICANT", "UNDERPOWERED")
+# M6.2: not a cell. Metrics with higher_is_better = None, counted so the exclusion shows.
+NOT_GATED = ("DESCRIPTOR",)
 
 
 def cell_counts(card: pd.DataFrame) -> pd.DataFrame:
@@ -45,8 +47,16 @@ def cell_counts(card: pd.DataFrame) -> pd.DataFrame:
     for f in FLOORS:
         for kind in ("raw", "bh"):
             vc = card[f"cell_{kind}_{f:g}"].value_counts()
-            out[(f"floor {f:g}", kind)] = [int(vc.get(c, 0)) for c in CELLS]
-    return pd.DataFrame(out, index=[c.lower() for c in CELLS])
+            out[(f"floor {f:g}", kind)] = [int(vc.get(c, 0)) for c in CELLS + NOT_GATED]
+    return pd.DataFrame(
+        out,
+        index=[c.lower() + ("  (not gated)" if c in NOT_GATED else "") for c in CELLS + NOT_GATED],
+    )
+
+
+def descriptors(card: pd.DataFrame) -> str:
+    d = card[card["significance_raw"] == "DESCRIPTOR"]
+    return d[["metric", "value", "peer_median", "rank", "quartile"]].to_string(index=False)
 
 
 def main() -> None:
@@ -69,7 +79,11 @@ def main() -> None:
 
     census = underpowered_census(results, groups, args.date)
     n, u = len(census), int(census["underpowered"].sum())
-    print(f"UNDERPOWERED (< {MIN_CONTRIBUTORS} peers), medoid clusters: {u} of {n} ({u / n:.1%})")
+    g = census[census["gated"]]
+    print(
+        f"UNDERPOWERED (< {MIN_CONTRIBUTORS} peers), medoid clusters: {u} of {len(g)} gated "
+        f"pairs ({u / len(g):.1%}); {n - len(g)} descriptor pairs not gated"
+    )
 
     print("\n=== MEGABANKS against their medoid cluster: four cells at each floor, raw / BH")
     for rssd, name in MEGABANKS.items():
@@ -77,6 +91,7 @@ def main() -> None:
         c = groups.loc[rssd]
         print(f"\n{name} (cluster {c}, {int((groups == c).sum())} banks)")
         print(cell_counts(card).to_string())
+        print("descriptors (reported, not gated):" + chr(10) + descriptors(card))
         cols = ["metric", "gap_in_units", "units", "standardized_gap", "p_adjusted", "cell_bh_0.5"]
         print(card[[c for c in cols if c in card]].round(4).to_string(index=False))
 

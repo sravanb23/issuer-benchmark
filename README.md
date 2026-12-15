@@ -7,23 +7,27 @@ data: FFIEC Call Reports and UBPR, FR Y-9C, and the CFPB Terms of Credit Card Pl
 
 The 2025-12-31 quarter: 4,394 banks, 20 bank-level metrics.
 
-* Against the primary peer groups (medoid clusters), **1.0% of institution–metric pairs are
-  underpowered**: fewer than 20 contributing peers, so no interval is produced. But that 1%
-  is concentrated where this project is aimed:
-  * **every metric for all 14 card specialists** (Capital One, Synchrony, American Express,
-    Barclays, ...): their cluster holds only 14 banks;
+* Against the primary peer groups (medoid clusters), **1.3% of gated institution–metric
+  pairs are underpowered**: fewer than 20 contributing peers, so no interval is produced. But
+  that 1.3% is concentrated where this project is aimed:
+  * **every gated metric for all 14 card specialists** (Capital One, Synchrony, American
+    Express, Barclays, ...): their cluster holds only 14 banks;
   * **all 25 of 25 `interchange_yield` pairs**: too few disclosers in any one peer group.
 * **Nearest-neighbour peer sets make the card specialists testable, not comparable.** The
   20 nearest banks to Synchrony lie 1.7 to 17.6 apart in the standardized feature space; the
   typical bank's 20th neighbour lies 0.30 away. Seven of the 20 come from outside the card
   cluster: First National Bank of Omaha, Lead Bank, Citibank, a bankers' bank, and others.
 * **Statistical significance against a large peer group is cheap.** JPMorgan Chase differs
-  "significantly" from its 137-bank peer median on 17 of 19 tested metrics. Requiring the
-  gap to be at least half the peers' interquartile range as well cuts that to 12, and 5 of
-  the 17 are real but economically trivial.
+  "significantly" from its 137-bank peer median on 12 of its 14 tested performance metrics.
+  Requiring the gap to be at least half the peers' interquartile range as well cuts that to
+  7; the other 5 are real but economically trivial.
+* **Descriptors are reported, not gated.** Metrics with no meaningful direction (total
+  assets, card loans, card share, deposits / assets, allowance coverage) show value, peer
+  median and percentile position, and read `DESCRIPTOR` in every gate column. Being 65 IQRs
+  larger than one's peers is a description, not a finding.
 
 These are findings about what the public data supports, reported rather than engineered
-around. Details and every number: [docs/methodology.md](docs/methodology.md), sections 10–11.
+around. Details and every number: [docs/methodology.md](docs/methodology.md), sections 10–12.
 
 ## What is here
 

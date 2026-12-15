@@ -38,19 +38,27 @@ def test_recorded_real_census_and_card_issuer_scorecards() -> None:
     )
     groups = pg.assignments.set_index("rssd_id")["cluster"]
     census = underpowered_census(results, groups, DATE)
-    assert (len(census), int(census["underpowered"].sum())) == (66748, 651)
+    assert (len(census), int(census["underpowered"].sum())) == (66748, 581)
+    # M6.2: descriptors are listed but never gated, so never underpowered.
+    assert int(census["gated"].sum()) == 45233
+    assert not census.loc[~census["gated"], "underpowered"].any()
     by_metric = census.groupby("metric")["underpowered"].agg(["size", "sum"])
     assert tuple(by_metric.loc["interchange_yield"]) == (25, 25)
     metrics = [m for m in METRICS if METRICS[m].source.name != "TCCP"]
-    # rssd -> (significant raw (M6), material at floor 0.25 / 0.5 / 1.0 after BH, underpowered)
+    # rssd -> (significant raw, material at floor 0.25 / 0.5 / 1.0 after BH, underpowered).
+    # M6.2: the 5 descriptors are no longer gated; M6.1 had JPMorgan 17 / (16, 12, 7).
     expected = {
-        1216022: (0, (0, 0, 0), 20),  # Synchrony Bank: card cluster, 13 peers
-        1394676: (0, (0, 0, 0), 20),  # American Express NB
-        112837: (0, (0, 0, 0), 20),  # Capital One NA
-        852218: (17, (16, 12, 7), 0),  # JPMorgan Chase Bank NA
-        476810: (16, (12, 8, 5), 1),  # Citibank NA
-        480228: (14, (10, 7, 4), 1),  # Bank of America NA
+        1216022: (0, (0, 0, 0), 15),  # Synchrony Bank: card cluster, 13 peers
+        1394676: (0, (0, 0, 0), 15),  # American Express NB
+        112837: (0, (0, 0, 0), 15),  # Capital One NA
+        852218: (12, (11, 7, 2), 0),  # JPMorgan Chase Bank NA
+        476810: (11, (7, 4, 1), 1),  # Citibank NA
+        480228: (10, (6, 4, 1), 1),  # Bank of America NA
     }
+    descriptors = [m for m in metrics if METRICS[m].higher_is_better is None]
+    gate_cols = ["significance_raw", "significance_bh"] + [
+        f"cell_{k}_{f:g}" for f in (0.25, 0.5, 1.0) for k in ("raw", "bh")
+    ]
     for rssd, (sig, material, under) in expected.items():
         card = scorecard(results, groups, rssd, DATE, metrics, seed=20261215)
         assert (card["significance_raw"] == "SIGNIFICANT").sum() == sig, rssd
@@ -59,6 +67,9 @@ def test_recorded_real_census_and_card_issuer_scorecards() -> None:
         )
         assert got == material, rssd
         assert (card["significance_raw"] == "UNDERPOWERED").sum() == under, rssd
+        # No descriptor produces a verdict on real data either; each is visibly marked.
+        d = card[card["metric"].isin(descriptors)]
+        assert len(d) == len(descriptors) and (d[gate_cols] == "DESCRIPTOR").all().all(), rssd
 
     # M6.1: a card specialist is underpowered by cluster and testable by kNN.
     from issuer_benchmark.analysis.significance import compare, scorecard_from
@@ -89,5 +100,6 @@ def test_recorded_real_census_and_card_issuer_scorecards() -> None:
             for m in metrics
         ]
     )
-    assert int((knn["cell_bh_0.5"] == "SIGNIFICANT_AND_LARGE").sum()) == 10
+    assert int((knn["cell_bh_0.5"] == "SIGNIFICANT_AND_LARGE").sum()) == 5  # M6.1: 10
+    assert (knn.loc[knn["metric"].isin(descriptors), gate_cols] == "DESCRIPTOR").all().all()
     assert not (knn["significance_raw"] == "UNDERPOWERED").any()
