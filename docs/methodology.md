@@ -566,3 +566,145 @@ USAA, Varo and 1st Financial, whose card books sit inside more diversified loan 
 
 **The project keeps four features.** The fifth did not earn its place. Its code and verified
 fields remain, so the comparison is reproducible (`scripts/peer_diagnostics.py --features five`).
+
+## 10. Quartile position, bootstrap intervals and the materiality gate (M6)
+
+### The resampling axis
+
+For one metric, one report date and one peer group, the bootstrap resamples the **peer
+institutions** with replacement. It never resamples across report dates, across metrics, or
+within an institution (`analysis.bootstrap`).
+
+The question is how precisely the peer median is known, given which banks happen to be
+peers. The sampling unit is therefore the institution. A test builds a panel where pooling
+report dates or metrics moves the interval by more than ten times its own width, and asserts
+the institution-axis answer.
+
+**Peers.** An institution's peers are the *other* members of its M5.1 peer group that have a
+value for the metric on the date:
+
+* a peer with a null value (not disclosed, zero denominator) is not resampled;
+* a NOT_APPLICABLE peer is outside the universe entirely;
+* nothing is imputed.
+
+Every result carries its coverage: peers contributing, peers eligible but not contributing,
+and peers not eligible.
+
+### The gate: three decisions
+
+* **gap** = the institution's value − the median of its peers' values.
+* The bootstrap gives the gap's 95% percentile interval, from 4,000 resamples, with
+  inverted-CDF quantiles. "The interval excludes 0" and "the two-sided bootstrap p-value is
+  below 0.05" are therefore the same event.
+
+| Decision | When |
+|---|---|
+| **MATERIAL** | the interval excludes 0: the institution lies outside the interval of the peer median |
+| **NOT MATERIAL** | the interval includes 0 |
+| **UNDERPOWERED** | fewer than 20 peers contribute; **no interval is produced** |
+
+An underpowered result is never reported as not material. A wide interval would read as "no
+gap", and missing data is not evidence of no gap. An institution with no value of its own is
+not tested; its null reason is reported instead.
+
+**What "material" means here.** The peer median is known precisely enough to say which side
+of it the institution is on. It is a statement about sampling noise in the peer median, not
+about economic size.
+
+In a large peer group a modest gap is material. JPMorgan Chase is material on 17 of 19
+tested metrics against a peer group of 137 banks whose median bank has $28 billion of
+assets. The quartile position and the gap itself carry the "how far"; the gate carries
+"is it real".
+
+### Minimum contributing peers: 20
+
+The minimum was set before any real result was seen, by simulation. It is the smallest peer
+count at which the 95% percentile-bootstrap interval for a median covered the true median at
+least 93% of the time (within 2 points of nominal). The criterion had to hold under normal,
+log-normal (σ = 1) and t(3) data, at that count and every larger count tested: 2,000
+replications per cell, B = 999.
+
+| Peers | 5 | 6 | 8 | 10 | 12 | 15 | **20** | 25 | 30 | 40 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| normal | .939 | .940 | .927 | .933 | .933 | .923 | **.938** | .949 | .947 | .949 |
+| log-normal | .932 | .921 | .914 | .940 | .939 | .921 | **.938** | .953 | .931 | .951 |
+| t(3) | .931 | .934 | .922 | .947 | .939 | .916 | **.944** | .950 | .932 | .944 |
+
+Each cell has a binomial margin of about ±0.011. Coverage at small counts is non-monotone,
+because a sample median is discrete, which is why the rule requires every larger count to
+pass too. The minimum is not lowered to make more gaps testable.
+
+### False-positive rate, measured
+
+H0 is "the institution equals the peer population median". The rate below is the share of
+2,000 runs per cell in which the gate flagged MATERIAL anyway (B = 2,000; 95% Wilson
+intervals):
+
+| Peers | normal | log-normal | t(3) |
+|---|---|---|---|
+| 20 | 0.063 [0.053, 0.075] | 0.052 [0.044, 0.063] | 0.061 [0.052, 0.073] |
+| 60 | 0.058 [0.049, 0.069] | 0.055 [0.046, 0.066] | 0.057 [0.048, 0.068] |
+| 205 | 0.051 [0.042, 0.062] | 0.047 [0.039, 0.057] | 0.058 [0.049, 0.069] |
+
+**Pooled: 0.056 [0.053, 0.059] over 18,000 runs.** That is slightly above nominal, and
+highest at the minimum count (about 0.06), because the percentile bootstrap of a median is
+mildly anti-conservative at small n. It is reported, not corrected by widening intervals.
+
+### Multiple comparisons: Benjamini–Hochberg, and the narrative uses it
+
+A scorecard tests up to 20 bank-level metrics for one institution. The two TCCP metrics have
+no peers on real data (section 5). At 5%, an unadjusted scorecard reliably shows a spurious
+material finding. Benjamini–Hochberg therefore controls the false discovery rate at q = 0.05
+**within each institution's scorecard**.
+
+**Both decisions are reported; the narrative uses the BH-adjusted one.** A scorecard is read
+as a set ("these are the metrics on which this bank differs"), and false discovery rate is the
+error rate that matches that reading. The family is per institution, not per deck: a deck
+that compares many banks asks a separate question about each.
+
+BH is applied only to tested metrics. UNDERPOWERED stays underpowered under both decisions.
+
+### What public data can support: the real quarter
+
+This is 2025-12-31, at the M5.1 peer groups (k = 21, smallest group 14).
+
+**Overall, 651 of the 66,748 institution–metric pairs with a value are underpowered: 1.0%.**
+The underpowered pairs are concentrated exactly where this project is focused:
+
+| Metric | Pairs with a value | Underpowered |
+|---|---|---|
+| `interchange_yield` | 25 | **25 (100%)** |
+| card interest yield, charge-off rate, delinquency 30–89, nonaccrual + 90 | 698–703 each | 99–100 each (**14%**) |
+| `cost_of_funds` | 3,682 | 32 (0.9%) |
+| every other bank metric | 4,301–4,303 each | 14 each (0.3%) |
+
+* **All 14 banks in the card cluster are underpowered on every metric.** Each has 13 peers,
+  against the minimum of 20.
+* **The card specialists cannot be gated against their own structural peers with public
+  data.** Capital One, Synchrony, American Express, Barclays and the rest show no gate result
+  at all, only their quartile position against 13 peers.
+* `interchange_yield` is never testable. Its 25 eligible disclosers are split between the
+  card cluster and the megabank cluster, so no peer group reaches 20.
+* 28,826 pairs are not tested at all because the institution itself has no value. Card
+  metrics for banks without card loans account for most of them.
+
+This is a finding about the data, not a defect to engineer around. Testing the card
+specialists would need a larger like-for-like peer set (for example several quarters of the
+same banks, which would change the resampling unit and is a separate design decision), or a
+lower minimum. The minimum is not lowered.
+
+**Large card issuers, material metrics before and after BH** (20 bank-level metrics each):
+
+| Institution | Peer group | Material (raw) | Material (BH) | Not material | Underpowered |
+|---|---|---|---|---|---|
+| Synchrony Bank | card cluster, 14 | 0 | 0 | 0 | 20 |
+| American Express NB | card cluster, 14 | 0 | 0 | 0 | 20 |
+| Capital One NA | card cluster, 14 | 0 | 0 | 0 | 20 |
+| JPMorgan Chase Bank NA | cluster 5, 137 | 17 | 17 | 2 | 0 (interchange: no value) |
+| Citibank NA | cluster 5, 137 | 16 | 16 | 3 | 1 (interchange) |
+| Bank of America NA | cluster 5, 137 | 14 | 14 | 5 | 1 (interchange) |
+
+BH changes none of these decisions. For the three megabanks almost every raw p-value is at
+most 0.03, and when most of a family is genuinely significant, BH's step-up threshold rises
+with them. Its protection matters for a bank with one or two marginal flags, which is the
+spurious single finding it exists to remove.
