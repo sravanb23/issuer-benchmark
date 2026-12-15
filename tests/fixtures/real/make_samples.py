@@ -50,7 +50,7 @@ SAMPLE_BANKS = {
     732178: "Grand Savings Bank: negative card interest income",
 }
 CALL_SCHEDULES = ("RC", "RCCI", "RCN", "RCK", "RI", "RIBI", "RIE")
-UBPR_FILES = ("Summary Ratios", "Noninterest Income and Expenses")
+UBPR_FILES = ("Summary Ratios", "Noninterest Income and Expenses", "Concept Not In Presentation")
 Y9C_KEEP_COLUMNS = 40  # leading columns of the caret file (identity block and more)
 
 

@@ -202,3 +202,134 @@ forced it:
 * **Negative card interest income and total noninterest expense are allowed.** At
   2025-12-31, Grand Savings Bank filed −$17 thousand of card interest income and BMO Harris
   Central NA filed −$41 thousand of total noninterest expense.
+
+## 8. Peer groups (M5)
+
+### Design rule: structure, never outcomes
+
+Peer groups are built only from **structural** characteristics: scale, funding mix and
+portfolio concentration. They are never built from **performance outcomes**. A peer group
+built partly on an outcome controls away the very gap that a later decomposition (M7) is
+meant to explain, so the attribution would look cleaner than the data supports.
+
+Candidates considered and **excluded as outcomes**:
+
+* `cost_of_funds`. It is also null for every bank under the other-borrowed-money size test:
+  97–100% of UBPR groups C7, C8 and S104.
+* `noninterest_income_to_avg_assets`.
+* `interchange_yield`, which is also eligible for only 29 banks.
+
+If separation is weak, the next structural candidate is a Herfindahl index over the RC-C
+Part I loan categories (see "Next step" below). It is never an outcome metric.
+
+### Features, scaling, exclusions
+
+| Family | Feature | Source |
+|---|---|---|
+| Asset scale | ln(total assets) | metric `total_assets` (log, because assets are heavy right-tailed) |
+| Funding mix | deposits / assets | metric `deposits_to_assets` |
+| Portfolio concentration | card loans / total loans | metric `card_share_of_loans` |
+| Portfolio concentration | total loans / total assets | RC-C Part I item 12 / RC item 12 (verified fields) |
+
+* **Coverage:** every feature is computable for essentially every bank.
+* **Scaling:** each feature is standardized as a z-score (mean and population standard
+  deviation over the included banks) before distances are computed.
+* **Distance:** Euclidean.
+* **Exclusions:** a bank missing any feature is excluded and counted, and nothing is
+  imputed. At 2025-12-31, **4,303 of the 4,394 banks are included**. The **91 excluded**
+  banks all lack `card_share_of_loans`, because they have no loans at all (mostly trust
+  companies).
+
+### Algorithm and choice of k
+
+* **Algorithm:** PAM k-medoids (`issuer_benchmark.peers.cluster`), fully deterministic for a
+  given seed:
+  * seeded k-medoids++ starts (4 per k);
+  * alternate refinement;
+  * FasterPAM eager swap passes (Schubert & Rousseeuw, 2021);
+  * the lowest-cost start is kept.
+* **Medoids:** each medoid is a real bank.
+* **Labels:** canonical, numbered by medoid RSSD ID.
+* **Choice of k:** set before any result was seen. k runs over **2…20**, and the k with the
+  **highest mean silhouette** is selected (the smaller k on ties). Default seed: 20261215.
+
+Mean silhouette at every k (2025-12-31):
+
+| k | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| silhouette | **0.2676** | 0.2361 | 0.2372 | 0.1924 | 0.1863 | 0.2087 | 0.2046 | 0.2147 | 0.2090 | 0.1990 |
+
+| k | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 |
+|---|---|---|---|---|---|---|---|---|---|
+| silhouette | 0.1989 | 0.1923 | 0.1960 | 0.2009 | 0.2057 | 0.2047 | 0.2071 | 0.2076 | 0.2025 |
+
+**Selected: k = 2.** The curve is low and flat. A silhouette of 0.27 at best is "weak
+structure" on Kaufman and Rousseeuw's scale, and every k from 3 to 20 lies between 0.19 and
+0.24. **With these four features, US banks form a continuum rather than natural groups.**
+The peer groups partition that continuum. "Your peers are these banks" therefore means
+"the banks nearest to the same real medoid", not "members of a natural class".
+
+**Stability.** Five other seeds (1–5) reproduce the k = 2 solution exactly: identical
+labels and identical cost, so ARI 1.0. On synthetic data with four injected groups, the
+pipeline selects k = 4 and recovers them at ARI ≥ 0.95, the stated rate (`tests/test_peers_cluster.py`).
+
+### Result at k = 2
+
+| Cluster | Size | Medoid | Medoid total assets | Median loans/assets | Median deposits/assets |
+|---|---|---|---|---|---|
+| 0 | 1,765 | State Bank & Trust Co. (RSSD 229342) | $196 million | 0.55 | 0.87 |
+| 1 | 2,538 | American Bank, National Association (RSSD 494654) | $700 million | 0.76 | 0.85 |
+
+The split is smaller, liquidity-heavy banks against larger, loan-heavy banks. Median card
+share is 0 in both clusters.
+
+### Validation against UBPR's published peer groups
+
+UBPR assigns each bank one primary peer group, published in the CDR UBPR bulk file as
+UBPRD164 plus UBPRD186 (definitions: UBPR User's Guide, Technical Information, pp. 11–13):
+
+* commercial banks C1–C8, by RC-K average assets alone since 2026;
+* savings banks S101–S104, by size;
+* credit card specialty banks X201–X203: card loans over 50% of loans, and loans plus
+  securitized cards over 50% of assets;
+* bankers' banks B301;
+* de novo banks, by year of opening;
+* T401, undefined on those pages; its members are trust companies.
+
+**Adjusted Rand index, k = 2 clusters vs the 21 UBPR groups present among the 4,303
+included banks: ARI = 0.049.**
+
+**Where they disagree, and why:**
+
+* **Our split is on a different axis.** UBPR's commercial groups are size bands; our k = 2
+  split is mainly loan intensity. Size still correlates with it: C7 and C8 (under
+  $100 million) fall 84% and 94% in the low-loan cluster, and C1–C4 fall 89–97% in the
+  loan-heavy one. But the middle bands, C5 and C6, hold 2,390 banks (56% of those
+  clustered), and each splits roughly 2:1 between our clusters on loans/assets. Within a
+  size band, liquidity-heavy and loan-heavy banks are different businesses; UBPR averages
+  them together.
+* **Charter-based groups don't line up.** Savings banks S101–S104 and the de novo groups
+  spread across both clusters. Nothing in the features encodes charter or age, by design.
+* **Card concentration diverges from UBPR, but not at the selected k.** At k = 2 all 10
+  UBPR credit-card banks (X201–X203) sit in the loan-heavy cluster, among 2,528 ordinary
+  lenders: 10 outliers cannot carry a medoid of their own at k = 2. A diagnostic only, not
+  a selection: at k = 9 they form their own 14-bank cluster (medoid Merrick Bank, median
+  card share 69%). It holds all 10 UBPR card banks plus four that UBPR does not treat as
+  card banks:
+  * TD Bank USA (card share 97.7%, in UBPR C2): it fails UBPR's second test because its
+    loans are only 28% of assets;
+  * USAA FSB (41%, in S101);
+  * Varo Bank (40%, C6);
+  * 1st Financial Bank USA (37%, C4): the last three are below UBPR's 50% card-share bar.
+
+  This is the divergence the concentration features are meant to produce. The fixed
+  criterion does not select that k, and k was not changed to obtain it. ARI at k = 4 and 9
+  would be 0.156 and 0.160, reported only to show that the low ARI is mostly the choice of
+  k = 2, not a sign of instability.
+
+### Next step (M5.1)
+
+Separation with four structural features is weak. The next structural candidate is a
+**Herfindahl index over the RC-C Part I loan categories**, which distinguishes a diversified
+lender from a monoline concentrated in something other than cards. It needs new RC-C
+category fields verified against MDRM and the FFIEC taxonomy, so it is a separate milestone.
