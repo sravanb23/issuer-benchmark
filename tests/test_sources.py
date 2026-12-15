@@ -190,7 +190,7 @@ def test_each_filer_reads_its_own_forms_code(call) -> None:  # noqa: ANN001
     assert code_for(FIELDS["cr_deposits_foreign"], FilingForm.FFIEC_051) is None
     forms = call.frame.set_index("rssd_id")["filing_form"]
     assert forms[SYNCHRONY] == "FFIEC 031" and forms[TERRABANK] == "FFIEC 051"
-    assert call.filers_by_form == {"031": 6, "041": 6, "051": 5}
+    assert call.filers_by_form == {"031": 7, "041": 6, "051": 5}
 
 
 def test_spot_check_against_fdic_published_figures(call) -> None:  # noqa: ANN001
@@ -206,7 +206,7 @@ def test_free_text_with_bare_line_feeds_does_not_split_records(call) -> None:  #
         rie = next(n for n in z.namelist() if "Schedule RIE" in n)
         text = z.read(rie).decode("latin-1")
     assert any("\n" in rec for rec in text.split("\r\n")), "sample must carry an embedded LF"
-    assert len(call.frame) == 17
+    assert len(call.frame) == 18
 
 
 def test_blank_foreign_office_items_on_the_031_become_zero_only_with_evidence(
@@ -259,7 +259,7 @@ def test_a_stored_zero_interchange_is_never_a_disclosed_amount(bank: pd.DataFram
 
 def test_ubpr_selects_the_quarter_and_keeps_blank_ratios_null() -> None:
     u = parse_ubpr(UBPR, DATE)
-    assert len(u.frame) == 17 and (u.frame["report_date"] == DATE).all()
+    assert len(u.frame) == 18 and (u.frame["report_date"] == DATE).all()
     with zipfile.ZipFile(UBPR) as z:
         periods = {
             r.split("\t")[0]

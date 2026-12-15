@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from issuer_benchmark.schema.fields import FIELDS, FilingForm, Source, SourceField
@@ -496,3 +497,85 @@ def check_institution_count(rssd_ids: object, report_date: object) -> CountCheck
         unexplained=pub.total - explained - len(ids),
         publisher=pub.publisher,
     )
+
+
+# ---- RC-C Part I loan mix (M5.1) ---------------------------------------------------------
+def parse_loan_mix(path: Path | str) -> pd.DataFrame:
+    """Gross loans by RC-C Part I category (schema.fields.LOAN_CATEGORIES), one row per
+    filer, USD thousands, indexed by RSSD ID; plus ``re_foreign_offices`` for FFIEC 031
+    filers that report only the column A real-estate total.
+
+    Every category code must be present in the file (MissingFieldError names it otherwise),
+    and the categories must partition total loans for every filer:
+    sum(categories) - unearned income == total loans (RC-C 12). Any filer that breaks the
+    identity raises; nothing is reconciled silently.
+    """
+    from issuer_benchmark.schema.fields import (
+        LOAN_CATEGORIES,
+        LOAN_TOTAL,
+        LOAN_UNEARNED_INCOME,
+        RE_FOREIGN_OFFICES,
+        RE_TOTAL_031,
+    )
+
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        por = _read_table(z, next(n for n in names if "Call Bulk POR" in n), caption_row=False)
+        rcci = [n for n in names if "Call Schedule RCCI " in n]
+        if len(rcci) != 1:
+            raise MissingFieldError(f"expected one RC-C Part I file, found {rcci}")
+        t = _read_table(z, rcci[0], caption_row=True)
+    rssd = parse_rssd(por["IDRSSD"], what="POR IDRSSD")
+    forms = por["Financial Institution Filing Type"].str.strip().map(_FORMS).to_numpy()
+    t.index = parse_rssd(t["IDRSSD"], what="RCCI IDRSSD").to_numpy()
+    t = t.reindex(rssd.to_numpy())
+
+    needed: dict[str, str] = {}
+    for cat in LOAN_CATEGORIES:
+        for codes in (*cat.codes.values(), cat.codes_031_total_only or ()):
+            for code in codes:
+                needed[code] = cat.identifier
+    for code in (*LOAN_TOTAL.values(), *LOAN_UNEARNED_INCOME.values(), RE_TOTAL_031):
+        needed.setdefault(code, "loan totals")
+    missing = [f"{cat} ({code})" for code, cat in needed.items() if code not in t.columns]
+    if missing:
+        raise MissingFieldError("RC-C Part I loan categories not found: " + "; ".join(missing))
+    values = {c: _integers(t[c].fillna(""), f"RCCI {c}").fillna(0).astype("int64") for c in needed}
+
+    is031 = forms == FilingForm.FFIEC_031
+    total_only = is031 & (t[RE_TOTAL_031].fillna("").str.strip() != "").to_numpy()
+    out = pd.DataFrame(index=pd.Index(rssd.to_numpy(), name="rssd_id"))
+    domestic_re = np.zeros(len(out), dtype="int64")
+    for cat in LOAN_CATEGORIES:
+        col = np.zeros(len(out), dtype="int64")
+        for form, codes in cat.codes.items():
+            rows = forms == form
+            if form is FilingForm.FFIEC_031 and cat.codes_031_total_only is not None:
+                alt = sum(
+                    (values[c].to_numpy() for c in cat.codes_031_total_only),
+                    np.zeros(len(out), dtype="int64"),
+                )
+                domestic_re += np.where(total_only, alt, 0)
+                rows_sub = rows & ~total_only
+                col[rows_sub] = sum(
+                    (values[c].to_numpy() for c in codes), np.zeros(len(out), dtype="int64")
+                )[rows_sub]
+                col[total_only] = alt[total_only]
+            else:
+                col[rows] = sum(
+                    (values[c].to_numpy() for c in codes), np.zeros(len(out), dtype="int64")
+                )[rows]
+        out[cat.identifier] = col
+    out[RE_FOREIGN_OFFICES] = np.where(total_only, values[RE_TOTAL_031].to_numpy() - domestic_re, 0)
+
+    unearned = np.zeros(len(out), dtype="int64")
+    total = np.zeros(len(out), dtype="int64")
+    for form in _FORMS.values():
+        rows = forms == form
+        unearned[rows] = values[LOAN_UNEARNED_INCOME[form]].to_numpy()[rows]
+        total[rows] = values[LOAN_TOTAL[form]].to_numpy()[rows]
+    gap = out.sum(axis=1).to_numpy() - unearned - total
+    if (gap != 0).any() or (out.to_numpy() < 0).any():
+        bad = list(out.index[(gap != 0) | (out.to_numpy() < 0).any(axis=1)][:10])
+        raise ValueError(f"RC-C categories do not partition total loans for filers {bad}")
+    return out

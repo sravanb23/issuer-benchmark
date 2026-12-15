@@ -17,8 +17,11 @@ Algorithm (PAM on a precomputed Euclidean distance matrix of standardized featur
 Labels are canonical: clusters are numbered by their medoid's RSSD ID in ascending order,
 so the same solution always has the same labels whatever the seed.
 
-Choosing k: the mean silhouette is computed for every k in the stated range, and the k with
-the highest mean silhouette is selected (ties: the smaller k). Every value is reported.
+Choosing k: ``cluster_peers`` selects the k with the highest mean silhouette over the range
+given (ties: the smaller k). That was M5's rule. M5.1 replaced it: on these features the mean
+silhouette is flat (0.19-0.27 at every k from 2 to 30), so it only picks the least-bad k. The
+project's rule is now ``peers.validate.cluster_at_ubpr_granularity``: k equals the number of
+UBPR peer groups among the clustered banks (see docs/methodology.md).
 """
 
 from __future__ import annotations

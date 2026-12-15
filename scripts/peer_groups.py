@@ -1,5 +1,9 @@
 """Peer groups for one real quarter, validated against UBPR's published peer groups.
 
+This reproduces M5 as reported (k chosen by highest mean silhouette, single ARI). M5.1
+superseded that evaluation: use scripts/peer_diagnostics.py and
+issuer_benchmark.peers.validate.cluster_at_ubpr_granularity (docs/methodology.md, s. 9).
+
     python scripts/peer_groups.py [--date 2025-12-31] [--seed 20261215]
 
 Offline: reads the cached Call Report and UBPR (data/raw). Prints the silhouette at every

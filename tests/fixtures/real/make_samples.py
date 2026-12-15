@@ -36,6 +36,8 @@ SAMPLE_BANKS = {
     852218: "JPMorgan Chase Bank NA: foreign offices",
     476810: "Citibank NA: negative interchange (net of rewards)",
     3284070: "Ally Bank: blank RCFN items",
+    526452: "1st Financial Bank USA: 031 reporting only the RC-C real-estate total (RCFD1410); "
+    "card share 37%, outside UBPR's credit card group",
     # FFIEC 041
     485559: "First Horizon Bank: interchange disclosed",
     2736291: "Popular Bank: interchange not itemized (blank) with card balances",
