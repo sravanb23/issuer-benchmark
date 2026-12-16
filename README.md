@@ -25,9 +25,15 @@ The 2025-12-31 quarter: 4,394 banks, 20 bank-level metrics.
   assets, card loans, card share, deposits / assets, allowance coverage) show value, peer
   median and percentile position, and read `DESCRIPTOR` in every gate column. Being 65 IQRs
   larger than one's peers is a description, not a finding.
+* **Every figure in a narrative is recomputed before it is believed.** Narrative text cites
+  each number and each comparison with peers in a machine-readable marker.
+  `issuer-benchmark validate-narrative` recomputes every figure from the pipeline. It
+  fails on any mismatch beyond a per-unit tolerance, on any uncited numeral, and on any
+  claim the gate does not support, such as calling an underpowered comparison "below
+  peers".
 
 These are findings about what the public data supports, reported rather than engineered
-around. Details and every number: [docs/methodology.md](docs/methodology.md), sections 10–12.
+around. Details and every number: [docs/methodology.md](docs/methodology.md), sections 10–14.
 
 ## What is here
 
@@ -36,7 +42,8 @@ around. Details and every number: [docs/methodology.md](docs/methodology.md), se
 | `issuer_benchmark.sources` | Loaders for Call Report, UBPR, FR Y-9C, NIC relationships and TCCP, through a vintage-keyed cache |
 | `issuer_benchmark.metrics` | 22 metrics with declared, verified source fields, explicit disclosure rules and null reasons |
 | `issuer_benchmark.peers` | Structural features, deterministic k-medoids peer groups validated against UBPR's, and nearest-neighbour peer sets |
-| `issuer_benchmark.analysis` | Quartile position, institution-axis bootstrap, and the materiality gate: significant AND large, with Benjamini–Hochberg |
+| `issuer_benchmark.analysis` | Quartile position, institution-axis bootstrap, and the materiality gate: significant AND large, with Benjamini–Hochberg; DuPont and Oaxaca–Blinder decompositions |
+| `issuer_benchmark.narrative` | Citation markers, the narrative validator, and draft generation behind a swappable model interface |
 
 Every decision and limitation is recorded in [docs/methodology.md](docs/methodology.md); the
 metric dictionary is in [docs/metrics.md](docs/metrics.md).
@@ -49,6 +56,7 @@ Requires Python 3.11 or 3.12.
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
+pip install -e ".[narrative]"    # only to generate drafts (Anthropic SDK); never needed to validate
 ```
 
 ## Data

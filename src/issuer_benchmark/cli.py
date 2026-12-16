@@ -233,7 +233,21 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--origin", required=True, help="where it came from (URL or page)")
     imp.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
     imp.set_defaults(func=_cmd_import_manual)
+
+    val = sub.add_parser(
+        "validate-narrative",
+        help="recompute every cited figure and check every claim; exit 1 on any failure",
+    )
+    val.add_argument("draft", type=Path)
+    val.add_argument("--date", default=TARGET_QUARTER, help="report date whose pipeline to load")
+    val.set_defaults(func=_cmd_validate_narrative)
     return parser
+
+
+def _cmd_validate_narrative(args: argparse.Namespace) -> int:
+    from issuer_benchmark.narrative.validate import main as validate_main
+
+    return validate_main([str(args.draft), "--date", args.date])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
