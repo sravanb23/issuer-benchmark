@@ -1172,3 +1172,188 @@ is about 1%):
 * **The mirror case:** the composition is identical, with independent draws from one
   distribution, and only the coefficients differ. The endowment carries none of it. This is
   what stops the mix-only test passing for the wrong reason.
+
+## 14. Narrative and validator (M8)
+
+A narrative is only as trustworthy as its least-checked number. M8 makes every figure and
+every comparison with peers in a narrative carry a citation marker. A harness
+(`narrative.validate`) recomputes each cited figure from the pipeline and checks each claim
+against the gate. It exits non-zero on any mismatch, any uncited numeral or any claim the
+gate does not support, and it lists every failure in one run. Draft generation
+(`narrative.draft`) is the easy half and sits behind an interface. This milestone writes no
+engagement narrative; M10 generates the narrative that this validates.
+
+### The citation format (`narrative.markers`)
+
+Every marker is written `[display]{kind key=value ...}`. The display is what a reader sees;
+the braces hold what a machine needs.
+
+**Figure.** Every key is mandatory, and a figure missing any of them is a **parse error**,
+not a pass:
+
+    [+50 bp]{fig metric=return_on_assets rssd=1001 period=2025-12-31
+             stat=gap_to_median peers=cluster unit=bp}
+
+* `metric`: a dictionary key.
+* `rssd`: the entity.
+* `period`: the report date.
+* `stat`: which figure: `value`, `peer_median`, `gap_to_median`, `gap_to_median_iqr`,
+  `percentile` or `peers_contributing`. The gate's only peer statistic is the median, and
+  the stat names it.
+* `peers`: `cluster` (medoid cluster) or `knn`. It must be `none` for an institution's own
+  value and is forbidden otherwise.
+* `unit`: the display unit. It must suit the metric and stat: a gap on a rate is bp or pp,
+  never percent.
+
+The display must hold exactly one numeral, and its unit word must agree with `unit`.
+
+**Claim.** A statement about the gate wraps the words that make it, and may contain that
+metric's figures:
+
+    [[+50 bp]{fig ...} above the peer median, a material gap]{claim kind=material
+        metric=return_on_assets rssd=1001 period=2025-12-31 peers=cluster dir=above}
+
+* Kinds: `material`, `small` (significant but small), `not_significant`, `underpowered` and
+  `position` (a quartile).
+* `dir` is required for `material` and `small`; `quartile` is required for `position`.
+* There is **no floor key and no raw-versus-BH key.** A claim is judged against the gate the
+  methodology fixes, BH-adjusted at the 0.5 IQR floor, so a narrative cannot shop for a
+  floor.
+
+**Rendered**, the clean fixture's second paragraph reads:
+
+> Return on assets was 1.50%[1]. At +50 bp[2] over the peer median of 1.00%[3], or +1.25
+> IQR[4], its return on assets is materially above its peers[5].
+>
+> [2] return_on_assets, RSSD 1001, 2025-12-31: gap to the peer median, cluster peers [bp]
+> [5] material above; return_on_assets, RSSD 1001, 2025-12-31, cluster peers (gate,
+> BH-adjusted at the default floor)
+
+### What the validator fails on
+
+* **Unparseable or incomplete markers.**
+* **Unknown references:** a metric key not in the dictionary, a metric the pipeline does
+  not compute at bank level (TCCP), or an entity or period that is not in the pipeline.
+* **Figure mismatches:** each figure is recomputed by metric key through the same scorecard
+  code (`compare` and `scorecard_from`, with the declared BH family and seed 20261215). It
+  fails if it differs by more than its unit's tolerance. The failure names the figure, the
+  cited value and the recomputed value. The narrative's own number is the only thing read
+  from it; nothing narrative-side is trusted.
+* **Figures the pipeline did not compute:**
+  - no value, with its null reason;
+  - a gap, median or position for an underpowered comparison;
+  - any gap for a descriptor.
+* **Uncited numerals:**
+  - any digit outside a figure or escape, including inside a claim's own words;
+  - any spelled-out number (`zero` to `nineteen`, the tens, `hundred` to `trillion`,
+    `dozen`, `twice`, `thrice`, `double`, `triple`, `half`, including `one`);
+  - any stray unit word (`percent`, `bp`, `pp`, `basis points`).
+  This is the check that catches a writer inventing a number in passing. It is
+  deliberately strict: "one of its peers" must be rephrased as "a peer". A test pins the
+  number-word list so it cannot be narrowed quietly.
+* **Unbound gate language:** words that make a gate claim must sit inside a claim marker.
+  - Magnitude words: material, meaningful, significant, substantial, notable, marked,
+    considerable.
+  - Performance words: outperform, underperform, lag, trail.
+  - `gap`, `quartile`, `percentile`, `outlier`.
+  - Comparisons followed within three words by a peer noun: above / below / in line with /
+    similar to / higher than ... followed by peers / median / cluster / group / benchmark /
+    average.
+
+  The lexicon is over-inclusive on purpose. A false positive costs a rephrase; a false
+  negative lets an unchecked claim through.
+* **Gate contradictions:**
+  - the claim's kind differs from the gate's cell, in either direction: understating a
+    material gap fails too;
+  - `dir` disagrees with the gap's sign;
+  - a quartile is wrong;
+  - a claim made against kNN peers is checked against the kNN gate.
+* **Wording that overstates its kind:**
+  - magnitude words outside a material claim;
+  - unnegated "significant" in a not-significant claim, or any "significant" in an
+    underpowered one;
+  - direction or equivalence language ("in line with", "similar to") in a not-significant
+    or underpowered claim. Non-significance is not equivalence, and too few peers is not
+    "no gap";
+  - direction words that contradict `dir`, read through the metric's `higher_is_better`
+    ("weaker" on a lower-is-better metric points up).
+* **Descriptor claims:** a significance or gap claim about a descriptor, a gap figure for
+  it, or performance or magnitude language in its position claim. A descriptor gets
+  position only.
+* **Escapes that fail their own check.**
+
+### Tolerances, per display unit
+
+Each tolerance is half of the last digit at the precision the generator is told to write.
+So a correctly rounded figure always passes, and a figure one displayed digit off always
+fails. In rate terms, bp, pp and pct all allow 0.5 bp: writing a gap in percentage points
+does not loosen it.
+
+| Unit | Tolerance | Written as | Why |
+|---|---|---|---|
+| `bp` | 0.5 bp | whole basis points | half a basis point |
+| `pp` | 0.005 pp | two decimals | = 0.5 bp |
+| `pct` | 0.005 | two decimals of a percent level | = 0.5 bp of a rate |
+| `usd_k` | 0.5 | whole $ thousands | half the last digit |
+| `usd_mn` | 0.5 | whole $ millions | half the last digit |
+| `usd_bn` | 0.005 | two decimals of $ billions | = $5 million |
+| `iqr` | 0.005 | two decimals | half the last digit |
+| `pctile` | 0.5 | whole percentiles | half the last digit |
+| `count` | 0 | integers | counts are exact |
+
+The test asserts the boundary both ways:
+- a figure 0.5 bp off passes and 0.51 bp off fails;
+- 1 bp off fails at the default tolerance and passes at a 1 bp tolerance, while 1.01 bp
+  off then fails;
+- the same 1 bp written as 0.51 pp against 0.50 pp fails, and 0.505 pp passes.
+
+### Escapes: the complete list
+
+A numeral that is genuinely not a figure needs an explicit escape. Every escape is printed
+in the validator's output. There are four kinds, and each is checked rather than trusted:
+
+| Escape | Example | Checked |
+|---|---|---|
+| year | `[2025]{lit year}` | four digits, 1900 to 2100 |
+| date | `[December 31, 2025]{lit date value=2025-12-31}` | the display parses to `value` |
+| RSSD ID | `[852218]{lit rssd}` | the entity exists in the pipeline |
+| count of named entities | `[3]{lit count of=852218,476810,480228}` | equals the number of distinct IDs listed, and each exists |
+
+Nothing else can be escaped. Schedule and line numbers, form names (FFIEC 031) and
+quarter labels (Q4) have no escape: a narrative must name them in words or leave them
+out.
+
+### Generation (`narrative.draft`)
+
+* **Interface.** `DraftModel` is the interface: `complete(system, prompt) -> str`.
+  `AnthropicModel` is one implementation, over the Anthropic SDK (an optional extra,
+  `pip install -e ".[narrative]"`, default model `claude-opus-5-5`).
+* **Credentials.** They come from the environment, which the SDK resolves. No key is ever
+  passed, stored or logged.
+* **Refusal fallback.** The server-side refusal fallback is on, so a declined request may be
+  served by another model. That model is recorded (`served_by`); the validator neither
+  knows nor cares.
+* **What the generator sees.** It receives a fact sheet: computed results only. Each figure
+  is already formatted and wrapped in its marker, alongside the gate cell, coverage, the
+  claim marker the gate permits, and a plain statement of what may not be said:
+  - nothing called material that the gate did not mark material;
+  - only position claims for descriptors;
+  - no interchange claim without coverage;
+  - no direction for underpowered results.
+
+  It never receives raw panel data.
+* **One call, no retry.** `generate_and_validate` makes one call and returns the draft with
+  its report, pass or fail. A failing draft is reported, never quietly regenerated: a
+  harness that retries until green validates nothing.
+
+### Network discipline
+
+* No test calls a model.
+* Generation is tested against stubs and a stubbed Messages-API response
+  (`tests/fixtures/drafts/stubbed_response.json`). That response is hand-written in the
+  API's shape; no live call was made.
+* The validator is tested against committed draft fixtures, on a deterministic synthetic
+  pipeline with one result of each gate kind.
+* A test asserts that no committed fixture holds an API key. It also checks that the
+  detector catches keys planted at runtime, so it cannot pass vacuously.
+* CI runs with no network, as before.

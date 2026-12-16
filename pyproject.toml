@@ -23,6 +23,10 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# Draft generation only (narrative.draft.AnthropicModel). Never needed for validation or tests.
+narrative = [
+    "anthropic>=2.21",
+]
 dev = [
     "ruff",
     "mypy",
@@ -59,6 +63,11 @@ warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# Optional dependency (the [narrative] extra), imported lazily; not installed in CI.
+module = ["anthropic"]
+ignore_missing_imports = true
 
 # --- pytest ------------------------------------------------------------------
 [tool.pytest.ini_options]
