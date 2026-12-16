@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from issuer_benchmark.narrative.draft import (
-    DEFAULT_MODEL,
+    DRAFT_MODEL,
     SYSTEM_PROMPT,
     AnthropicModel,
     FactSheet,
@@ -172,11 +172,12 @@ def _ns(obj: Any) -> Any:
 
 
 class FakeClient:
-    """Stands in for anthropic.Anthropic(): records the request, returns a stub."""
+    """Stands in for anthropic.Anthropic(): records the request, returns a stub. It has
+    only the plain Messages endpoint; nothing here offers a beta or fallback path."""
 
     def __init__(self, response: dict[str, Any]) -> None:
         self.requests: list[dict[str, Any]] = []
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(create=self._create)
         self._response = response
 
     def _create(self, **kwargs: Any) -> Any:
@@ -189,34 +190,73 @@ def _stubbed() -> dict[str, Any]:
     return data
 
 
-def test_the_anthropic_model_sends_one_request_and_returns_the_text(sheet: FactSheet) -> None:
+REFUSAL = {
+    "stop_reason": "refusal",
+    "content": [],
+    "stop_details": {
+        "type": "refusal",
+        "category": "general_harms",
+        "explanation": "stubbed refusal reason",
+    },
+}
+
+
+def test_the_anthropic_model_sends_one_request_to_one_model(sheet: FactSheet) -> None:
     client = FakeClient(_stubbed())
-    model = AnthropicModel(client=client)
-    d = generate(model, sheet)
+    d = generate(AnthropicModel(client=client), sheet)
     (req,) = client.requests
-    assert req["model"] == DEFAULT_MODEL == "claude-opus-5-5"
+    assert req["model"] == DRAFT_MODEL == "claude-opus-5-5"
     assert req["system"] == SYSTEM_PROMPT
     assert req["messages"] == [{"role": "user", "content": sheet.prompt()}]
     assert req["max_tokens"] == 16_000 and req["output_config"] == {"effort": "high"}
-    assert req["fallbacks"] == "default" and req["betas"] == ["server-side-fallback-2026-07-01"]
-    assert "api_key" not in req and not any("key" in k.lower() for k in req)
-    assert d.text == draft("clean.md")  # thinking block skipped, text kept
-    assert model.served_by == "claude-opus-5-5"
+    assert set(req) == {"model", "max_tokens", "system", "messages", "output_config"}
+    assert "fallbacks" not in req and "betas" not in req  # no second model, no beta path
+    assert d.text == draft("clean.md") and d.model == DRAFT_MODEL
 
 
-@pytest.mark.parametrize(("stop", "message"), [("refusal", "declined"), ("max_tokens", "cut off")])
-def test_refusal_and_truncation_raise_and_are_not_retried(
-    sheet: FactSheet, stop: str, message: str
+def test_a_refusal_surfaces_as_a_failure_not_a_draft(
+    sheet: FactSheet, ctx: PipelineContext
 ) -> None:
-    client = FakeClient({**_stubbed(), "stop_reason": stop})
-    with pytest.raises(GenerationError, match=message):
+    """If the configured model declines, the run fails, naming the model and the reason.
+    No draft and no validation report come back, and nothing is tried again."""
+    client = FakeClient({**_stubbed(), **REFUSAL})
+    result = None
+    with pytest.raises(GenerationError) as exc:
+        result = generate_and_validate(AnthropicModel(client=client), sheet, ctx)
+    assert result is None
+    message = str(exc.value)
+    assert DRAFT_MODEL in message
+    assert "general_harms" in message and "stubbed refusal reason" in message
+    assert len(client.requests) == 1
+
+
+def test_a_response_from_any_other_model_is_a_failure(sheet: FactSheet) -> None:
+    client = FakeClient({**_stubbed(), "model": "claude-opus-4-8"})
+    with pytest.raises(
+        GenerationError,
+        match="requested claude-opus-5-5 but the response came from claude-opus-4-8",
+    ):
+        generate(AnthropicModel(client=client), sheet)
+
+
+def test_truncation_raises_and_is_not_retried(sheet: FactSheet) -> None:
+    client = FakeClient({**_stubbed(), "stop_reason": "max_tokens"})
+    with pytest.raises(GenerationError, match="claude-opus-5-5: the draft was cut off"):
         generate(AnthropicModel(client=client), sheet)
     assert len(client.requests) == 1
 
 
+def test_no_fallback_model_is_configured_anywhere() -> None:
+    import issuer_benchmark.narrative.draft as draft_module
+
+    src = Path(draft_module.__file__).read_text(encoding="utf-8")
+    assert "fallbacks=" not in src and "server-side-fallback" not in src
+    assert ".beta." not in src
+
+
 def test_constructing_the_model_touches_nothing() -> None:
     m = AnthropicModel()  # no client built, no import, no network until complete()
-    assert m.name == DEFAULT_MODEL and m._client is None
+    assert m.name == DRAFT_MODEL and m._client is None
 
 
 # --- 9: no committed fixture contains an API key ------------------------------------------

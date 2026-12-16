@@ -1327,12 +1327,14 @@ out.
 
 * **Interface.** `DraftModel` is the interface: `complete(system, prompt) -> str`.
   `AnthropicModel` is one implementation, over the Anthropic SDK (an optional extra,
-  `pip install -e ".[narrative]"`, default model `claude-opus-5-5`).
+  `pip install -e ".[narrative]"`).
 * **Credentials.** They come from the environment, which the SDK resolves. No key is ever
   passed, stored or logged.
-* **Refusal fallback.** The server-side refusal fallback is on, so a declined request may be
-  served by another model. That model is recorded (`served_by`); the validator neither
-  knows nor cares.
+* **One model, no fallback.** Drafts come from one configured model, `DRAFT_MODEL`
+  (`claude-opus-5-5`), with no fallback model. If it declines, the run fails with the
+  model's name and the refusal reason; a response reporting any other model is also a
+  failure. A fallback would quietly turn a refusal into a draft from a different model:
+  the same failure-into-apparent-success that the no-retry rule forbids.
 * **What the generator sees.** It receives a fact sheet: computed results only. Each figure
   is already formatted and wrapped in its marker, alongside the gate cell, coverage, the
   claim marker the gate permits, and a plain statement of what may not be said:

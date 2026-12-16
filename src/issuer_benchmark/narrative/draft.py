@@ -9,7 +9,9 @@ that the gate did not mark material, no gap or performance language for descript
 interchange claim without coverage.
 
 ``DraftModel`` is the swappable interface. ``AnthropicModel`` is one implementation, over
-the Anthropic SDK, an optional dependency (``pip install issuer-benchmark[narrative]``).
+the Anthropic SDK, an optional dependency (``pip install issuer-benchmark[narrative]``). It
+uses exactly one configured model, ``DRAFT_MODEL``, with no fallback: a refusal fails the
+run, naming the model and the reason.
 Credentials come from the environment, which the SDK resolves; no key is ever passed,
 stored or logged here. Tests use stubs and never call a model.
 
@@ -37,7 +39,7 @@ from issuer_benchmark.narrative.validate import (
 )
 
 __all__ = [
-    "DEFAULT_MODEL",
+    "DRAFT_MODEL",
     "SYSTEM_PROMPT",
     "AnthropicModel",
     "Draft",
@@ -50,7 +52,8 @@ __all__ = [
     "generate_and_validate",
 ]
 
-DEFAULT_MODEL = "claude-opus-5-5"
+# The one model drafts are generated with. No fallback model exists anywhere in this module.
+DRAFT_MODEL = "claude-opus-5-5"
 INTERCHANGE = "interchange_yield"
 
 
@@ -324,14 +327,19 @@ def generate_and_validate(
 class AnthropicModel:
     """``DraftModel`` over the Anthropic Messages API (SDK, optional dependency).
 
-    Refusal and truncation raise ``GenerationError``; neither is retried. The server-side
-    refusal fallback is enabled, so a declined request may be served by another model; the
-    model that served it is recorded in ``served_by``. The validator does not care which.
+    ONE MODEL. The request names exactly one model (``DRAFT_MODEL`` unless another is passed
+    explicitly) and carries no fallback: if that model declines, the run fails with the
+    model's name and the refusal reason. It never quietly produces a draft from a different
+    model. A response reporting any model other than the one requested is also a failure.
+    This is the no-retry rule again: a mechanism that turns a failure into an apparent
+    success hides the thing worth knowing.
+
+    Refusal, truncation and substitution raise ``GenerationError``; none is retried.
     """
 
     def __init__(
         self,
-        model: str = DEFAULT_MODEL,
+        model: str = DRAFT_MODEL,
         *,
         max_tokens: int = 16_000,
         effort: str = "high",
@@ -341,7 +349,6 @@ class AnthropicModel:
         self.max_tokens = max_tokens
         self.effort = effort
         self._client = client
-        self.served_by: str | None = None
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -356,18 +363,23 @@ class AnthropicModel:
         return self._client
 
     def complete(self, system: str, prompt: str) -> str:
-        response = self._get_client().beta.messages.create(
+        response = self._get_client().messages.create(
             model=self.name,
             max_tokens=self.max_tokens,
             system=system,
             messages=[{"role": "user", "content": prompt}],
             output_config={"effort": self.effort},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
         )
-        self.served_by = getattr(response, "model", None)
         if response.stop_reason == "refusal":
-            raise GenerationError("the model declined to write the draft")
+            details = getattr(response, "stop_details", None)
+            category = getattr(details, "category", None) or "no category given"
+            explanation = getattr(details, "explanation", None) or "no explanation given"
+            raise GenerationError(
+                f"{self.name} declined to write the draft ({category}): {explanation}"
+            )
+        served = getattr(response, "model", None)
+        if served != self.name:
+            raise GenerationError(f"requested {self.name} but the response came from {served}")
         if response.stop_reason == "max_tokens":
-            raise GenerationError("the draft was cut off at max_tokens")
+            raise GenerationError(f"{self.name}: the draft was cut off at max_tokens")
         return "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
