@@ -77,17 +77,26 @@ the narrative are computed on 2025-12-31 alone; quarters are never pooled.
 
 ### Vintages behind the finding
 
-The run that produced the README's figures read 18 files (from its `findings.json`):
+The run that produced the README's figures was a clean checkout: a fresh clone and environment,
+an empty cache, the Call Report and UBPR fetched from FFIEC CDR by the code, and the three manual
+files imported. It read 18 files (from its `findings.json`):
 
 | Source | Report date | Retrieved (UTC) | SHA-256 (first 12) |
 |---|---|---|---|
-| Call Report | 2023-03-31 to 2025-09-30, eleven files | 2026-12-16 01:03 to 01:05 | one per quarter, in `findings.json` |
-| Call Report | 2025-12-31 | 2026-12-14 23:25 | `0ed48bb99d23` |
-| UBPR | 2023 and 2024 year files | 2026-12-16 01:03 and 01:04 | `f16144f78cef`, `3028c8a24db4` |
-| UBPR | 2025 year file | 2026-12-14 23:26 | `2f930d9372a6` |
+| Call Report | 2023-03-31 to 2025-09-30, eleven files | 2026-12-21 22:29 to 22:32 | one per quarter, in `findings.json` |
+| Call Report | 2025-12-31 | 2026-12-21 22:32 | `79df10ea691a` |
+| UBPR | 2023 and 2024 year files | 2026-12-21 22:29 and 22:30 | `f16144f78cef`, `3028c8a24db4` |
+| UBPR | 2025 year file | 2026-12-21 22:31 | `1bce775aaebe` |
 | FR Y-9C | 2025-12-31 (`BHCF20251231.ZIP`; every row has RSSD9999 = 20251231) | 2026-12-14 23:41 | `a2a17d8cd659` |
 | NIC relationships | `CSV_RELATIONSHIPS.zip` | 2026-12-14 22:56 | `e475b2db197e` |
 | CFPB TCCP | `cfpb_tccp-data_2025-12-31.xlsx` | 2026-12-14 07:19 | `44a418a8e520` |
+
+**CDR files are revised.** The 2025-12-31 Call Report and UBPR files retrieved on 2026-12-14
+(`0ed48bb99d23`, `2f930d9372a6`) differ from those retrieved on 2026-12-21: three banks amended
+their filings. The eleven earlier Call Report quarters and the 2023 and 2024 UBPR files are
+byte-identical across the two retrievals. Every figure here is the same on both vintages at the
+precision shown, except the card cluster at k = 7 (section 4). This is why a run records the
+SHA-256 of every file it read.
 
 ## 2. Disclosure: why non-disclosure is never zero
 
@@ -253,8 +262,21 @@ them, because our clusters cut across UBPR's size bands on loan intensity and fu
 ### The headline finding: the card cluster
 
 One cluster holds **all 10** of UBPR's credit card specialty banks and four more: 14 banks, medoid
-**Merrick Bank**. It is **the same 14 banks at k = 7, k = 9 and k = 21** (`findings.json`,
-`card_cluster_membership_by_k`): a stable result, not an artifact of one k.
+**Merrick Bank**. It is **the same 14 banks at every k from 8 to 23**
+(`scripts/card_cluster_stability.py`, which runs every k from 5 to 30): a stable result, not an
+artifact of one k. Outside that range:
+
+* **k = 5–6:** the specialists sit inside clusters of several hundred banks.
+* **k = 7 depends on the data vintage.** On FFIEC's 2026-12-14 Call Report file it gives the same 14
+  banks. On the 2026-12-21 file it does not: the specialists join a 341-bank cluster. The only
+  difference between the two files is three banks' amended figures (two small banks' total assets,
+  one bank's expense and provision), so at k = 7 PAM sits between two nearly equal partitions.
+  Nothing else in this document changed between the two vintages beyond the seventh significant
+  figure.
+* **k = 24 onward:** the cluster splits into two halves of 7, identically on both vintages.
+
+`findings.json` records the membership at k = 7, 9 and 21 on every run
+(`card_cluster_membership_by_k`).
 
 | Bank | UBPR group | Card loans / loans | Loans / assets | Total assets |
 |---|---|---|---|---|
@@ -632,7 +654,7 @@ across one.
 6. **Starts the Streamlit workbench** on 127.0.0.1 and waits for its health check.
 
 **`findings.json`** holds every headline number: the card cluster with each member's features
-and UBPR group, membership at k = 7, 9 and 21, agreement with UBPR, the distance scale, both
+and UBPR group, its membership at k = 7, 9 and 21, agreement with UBPR, the distance scale, both
 Oaxaca groupings with intervals, the exclusion count, and the vintage of every source file read
 (source, report date, retrieval time, origin, SHA-256). The README's figures are checked against
 it.
@@ -695,7 +717,10 @@ point a year for interchange), peer grouping, and interchange coverage per clust
 * **kNN sets are testable, not comparable** (section 4). A kNN result for a card specialist is a
   statement about a mostly-specialist neighbourhood padded with whatever lies next nearest.
 * **The clustering finds a continuum.** Cluster membership away from the card specialists is a
-  partition of a continuum, not a natural class.
+  partition of a continuum, not a natural class. Even the card cluster is stable only over a range
+  of k (8 to 23), and at k = 7 three banks' amended filings change it.
+* **Agency files are revised after publication.** A finding is tied to the vintages its run
+  recorded; a later CDR file can move a result that sits on a knife edge.
 * **The interchange-yield rank correlation with card share survives the floor** (−0.37, not
   distinguishable from zero with 25 contributors).
 

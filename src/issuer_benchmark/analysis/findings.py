@@ -56,9 +56,10 @@ __all__ = [
     "peer_findings",
 ]
 
-# The k values at which the card cluster's membership is checked, besides UBPR's granularity.
-# 7 is the first k at which the card cluster separates (smallest cluster 14 from k = 7 in the
-# M5.1 diagnostic curve); 9 is an intermediate value. Neither is chosen by the result.
+# The k values at which every run checks the card cluster's membership, besides UBPR's
+# granularity: the two named in the M10 brief. The full sweep over k = 5-30 is
+# scripts/card_cluster_stability.py (about a minute per k, so not part of every run). It finds
+# the same 14 banks at every k from 8 to 23; k = 7 depends on the CDR vintage.
 STABILITY_K: tuple[int, ...] = (7, 9)
 KNN_RANK = MIN_CONTRIBUTORS  # the kNN peer set's size: the 20th-nearest bank is its edge
 

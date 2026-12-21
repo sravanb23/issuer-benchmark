@@ -14,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FINDINGS = ROOT / "data" / "processed" / "run" / "findings.json"
+STABILITY = ROOT / "data" / "processed" / "card_cluster_stability.json"
 README = ROOT / "README.md"
 
 TD, USAA, VARO, FIRST_FIN, SYNCHRONY = 2121196, 619877, 5518023, 526452, 1216022
@@ -31,8 +32,8 @@ def test_every_readme_headline_figure_is_the_runs() -> None:
     issuers, everyone = f["decompositions"]["issuers"], f["decompositions"]["all_banks"]
 
     assert f["target"] == "2025-12-31" and len(f["quarters"]) == 12
-    assert peer["k"] == 21 and peer["card_cluster_identical_across_k"]
-    assert sorted(peer["card_cluster_membership_by_k"]) == ["21", "7", "9"]
+    by_k = peer["card_cluster_membership_by_k"]
+    assert peer["k"] == 21 and by_k["9"] == by_k["21"]
     assert card["ubpr_specialists_inside"] == len(peer["ubpr_card_specialists"]) == 10
     assert members[TD]["ubpr_group"] == "C2" and members[USAA]["ubpr_group"] == "S101"
     assert members[VARO]["ubpr_group"] == "C6" and members[FIRST_FIN]["ubpr_group"] == "C4"
@@ -41,7 +42,6 @@ def test_every_readme_headline_figure_is_the_runs() -> None:
     expected = [
         f"{peer['clustered']:,} banks",
         f"One {card['size']}-bank cluster holds all {card['ubpr_specialists_inside']}",
-        "k = 7, 9 and 21",
         f"{members[TD]['card_share_of_loans']:.1%} of its loans in cards",
         f"loans are {members[TD]['loans_to_assets']:.0%} of assets",
         f"**USAA FSB** ({members[USAA]['card_share_of_loans']:.1%} cards",
@@ -63,5 +63,11 @@ def test_every_readme_headline_figure_is_the_runs() -> None:
         f"({len(f['vintages'])} for this finding)",
         "**Three bank-quarters are excluded**" if f["exclusions"]["count"] == 3 else "?",
     ]
+    if STABILITY.exists():  # scripts/card_cluster_stability.py, on the same cache
+        sweep = json.loads(STABILITY.read_text("utf-8"))["by_k"]
+        same = [int(k) for k, v in sweep.items() if v["members"] == by_k["21"]]
+        lo, hi = min(same), max(same)
+        assert same == list(range(lo, hi + 1))  # one contiguous range
+        expected.append(f"same 14\n  banks at every k from {lo} to {hi}")
     missing = [e for e in expected if e not in text]
     assert not missing, missing

@@ -11,7 +11,9 @@ At 2025-12-31, 4,303 banks were clustered on structure alone (log assets, deposi
 share of loans, loans/assets) with k-medoids at UBPR's own granularity, k = 21:
 
 * **One 14-bank cluster holds all 10 of UBPR's credit card specialty banks.** It is the same 14
-  banks at k = 7, 9 and 21.
+  banks at every k from 8 to 23. At k = 7 it depends on the data vintage: it held on FFIEC's
+  2026-12-14 file, but not on the 2026-12-21 file, in which two small banks had amended their
+  total assets.
 * **It also holds four banks UBPR classifies elsewhere**:
   * **TD Bank USA** holds 97.7% of its loans in cards, but UBPR places it in C2, the $10–100
     billion commercial banks. Its loans are 28% of assets, and UBPR's test requires loans plus
