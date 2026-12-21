@@ -397,6 +397,8 @@ def scorecard_from(
             "not_eligible": r.coverage.not_eligible,
             "significance_raw": r.significance.name,
         }
+        if r.rank_interval is not None:  # 95% bootstrap interval of the percentile rank
+            row |= {"rank_low": r.rank_interval[0], "rank_high": r.rank_interval[1]}
         if not r.gated:
             row |= {"peer_median": r.peer_median, "rank": r.rank, "quartile": r.quartile}
         elif r.gap is not None:

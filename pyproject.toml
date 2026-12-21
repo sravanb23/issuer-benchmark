@@ -27,6 +27,13 @@ classifiers = [
 narrative = [
     "anthropic>=2.21",
 ]
+# Exhibits, the Streamlit workbench and the PowerPoint deck (M9).
+exhibits = [
+    "matplotlib>=3.8",
+    "python-pptx>=1.0",
+    "streamlit>=1.40",
+    "pyarrow>=14",
+]
 dev = [
     "ruff",
     "mypy",
@@ -73,3 +80,6 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "loopback_only: the test may connect to 127.0.0.1 (a server it started) and nothing else",
+]

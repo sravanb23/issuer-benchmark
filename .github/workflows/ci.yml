@@ -29,12 +29,14 @@ jobs:
       - name: Install package and dev dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev,exhibits]"
 
       # Every check runs inside a fresh network namespace with no network at all. Only the
       # install step above may reach the package index. The runner's own connection to
       # GitHub stays outside the namespace (blocking it at the host firewall cuts the
-      # runner off from GitHub: no logs, no status, no cancel).
+      # runner off from GitHub: no logs, no status, no cancel). Inside the namespace only the
+      # loopback interface is brought up, so the M9 test can reach the dashboard it starts
+      # on 127.0.0.1; offline-checks.sh first proves that no other host is reachable.
       - name: Lint, type-check and test with networking disabled
         run: |
-          sudo unshare --net -- sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" bash .github/scripts/offline-checks.sh
+          sudo unshare --net -- bash -c 'ip link set lo up && exec sudo -u "$0" env "PATH=$1" "HOME=$2" bash .github/scripts/offline-checks.sh' "$USER" "$PATH" "$HOME"

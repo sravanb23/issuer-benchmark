@@ -43,6 +43,7 @@ __all__ = [
     "TCCP_COLUMNS",
     "TCCP_FEE_TYPES",
     "YTD_FLOW_FIELDS",
+    "row_failures",
     "validate_bank_quarters",
     "validate_tccp_products",
 ]
@@ -184,6 +185,67 @@ def validate_bank_quarters(df: pd.DataFrame) -> None:
         problems.append("cr_card_loans exceeds cr_total_loans_and_leases")
     if problems:
         raise PanelValidationError("bank_quarters", problems)
+
+
+def row_failures(df: pd.DataFrame) -> list[dict[str, object]]:
+    """The bank-quarter rows that fail a value check in ``validate_bank_quarters``, one entry
+    per (row, check): ``rssd_id``, ``check``, ``reason``, ``failed_values``.
+
+    Covers the checks a single bad record can fail: a negative value where none is allowed,
+    a null where the field is required, loans above assets, card loans above loans. The
+    structural checks (columns, keys, dtypes, form consistency, whole thousands) are not
+    here: they fail when the parser is wrong, and dropping rows would hide that. This
+    function does not change what ``validate_bank_quarters`` accepts; it names the rows so
+    the caller can drop them and still pass the unchanged validator."""
+    out: list[dict[str, object]] = []
+    forms = df["filing_form"].map(_FORM_VALUES)
+
+    def add(mask: pd.Series, check: str, reason: str, cols: tuple[str, ...]) -> None:
+        for i in np.flatnonzero(mask.to_numpy(dtype=bool)):
+            vals = {}
+            for c in cols:
+                v = df[c].iloc[i]
+                vals[c] = None if pd.isna(v) else float(v)
+            out.append(
+                {
+                    "rssd_id": int(df["rssd_id"].iloc[i]),
+                    "check": check,
+                    "reason": reason,
+                    "failed_values": vals,
+                }
+            )
+
+    for ident in BANK_QUARTER_FIELDS:
+        field = FIELDS[ident]
+        values = df[ident].astype("float64")
+        if ident not in NEGATIVE_ALLOWED:
+            add(values < 0, "negative_value", f"{ident} is negative; it cannot be", (ident,))
+        if field.source is Source.CALL_REPORT:
+            on_form = forms.map(lambda f, fld=field: f in fld.forms).astype(bool)
+            nullable = forms.map(lambda f, fld=field: _may_be_null(fld, f)).astype(bool)
+            add(
+                on_form & ~nullable & df[ident].isna(),
+                "required_null",
+                f"{ident} is blank where the form requires it",
+                (ident,),
+            )
+    a, ll, c = (
+        df[k].astype("float64")
+        for k in ("cr_total_assets", "cr_total_loans_and_leases", "cr_card_loans")
+    )
+    add(
+        ll > a,
+        "loans_exceed_assets",
+        "cr_total_loans_and_leases exceeds cr_total_assets",
+        ("cr_total_loans_and_leases", "cr_total_assets"),
+    )
+    add(
+        c > ll,
+        "card_exceeds_loans",
+        "cr_card_loans exceeds cr_total_loans_and_leases",
+        ("cr_card_loans", "cr_total_loans_and_leases"),
+    )
+    return out
 
 
 def validate_tccp_products(df: pd.DataFrame) -> None:

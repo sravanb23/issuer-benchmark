@@ -2,3 +2,5 @@
 docs/metrics.md text eol=lf
 # Narrative drafts are validated with line/column positions: keep them byte-stable.
 tests/fixtures/drafts/* text eol=lf
+# The exclusions table is written by the run and compared in tests: keep LF.
+docs/exclusions.csv text eol=lf
