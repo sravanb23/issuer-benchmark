@@ -44,6 +44,7 @@ around. Details and every number: [docs/methodology.md](docs/methodology.md), se
 | `issuer_benchmark.peers` | Structural features, deterministic k-medoids peer groups validated against UBPR's, and nearest-neighbour peer sets |
 | `issuer_benchmark.analysis` | Quartile position, institution-axis bootstrap, and the materiality gate: significant AND large, with Benjamini–Hochberg; DuPont and Oaxaca–Blinder decompositions |
 | `issuer_benchmark.narrative` | Citation markers, the narrative validator, and draft generation behind a swappable model interface |
+| `issuer_benchmark.exhibits` | The exhibit set (one renderer), the Streamlit workbench and the PowerPoint deck, over a computed bundle |
 
 Every decision and limitation is recorded in [docs/methodology.md](docs/methodology.md); the
 metric dictionary is in [docs/metrics.md](docs/metrics.md).
@@ -57,7 +58,21 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 pip install -e ".[narrative]"    # only to generate drafts (Anthropic SDK); never needed to validate
+pip install -e ".[exhibits]"     # the exhibits, the dashboard and the deck
 ```
+
+## One command: deck and dashboard
+
+```bash
+issuer-benchmark run --institution <RSSD>
+```
+
+This loads the twelve quarters 2023-03-31 to 2025-12-31 (Call Report and UBPR from FFIEC CDR,
+cached), computes the exhibit bundle, writes `data/processed/m9/deck_<RSSD>.pptx`, and starts
+the dashboard on http://127.0.0.1:8501. It needs the manual FR Y-9C and NIC relationship
+files for 2025-12-31 (see Data). Without them it stops before loading anything, lists what
+it cannot do, and writes nothing. `--offline` uses the cache only; `--check-dashboard`
+confirms the dashboard answers, then stops it.
 
 ## Data
 

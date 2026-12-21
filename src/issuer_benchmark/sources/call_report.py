@@ -53,6 +53,7 @@ from issuer_benchmark.sources.base import (
     RunManifest,
     Vintage,
 )
+from issuer_benchmark.sources.exclusions import Exclusion
 
 __all__ = [
     "CALL_REPORT_FIELDS",
@@ -124,6 +125,8 @@ class CallReportLoad:
     filers_by_form: dict[str, int]
     structural_zeros: dict[str, int] = field(default_factory=dict)
     located: dict[str, dict[str, str]] = field(default_factory=dict)  # field -> form -> file
+    # Filers whose record fails a data-quality check: dropped from ``frame``, never repaired.
+    exclusions: list[Exclusion] = field(default_factory=list)
 
 
 # ---- parsing ---------------------------------------------------------------------------
@@ -259,6 +262,7 @@ def parse_call_report(path: Path | str) -> CallReportLoad:
 
     out = base.copy()
     structural: dict[str, int] = {}
+    failed: list[Exclusion] = []  # records that cannot be used, and why
     for ident in CALL_REPORT_FIELDS:
         f = FIELDS[ident]
         col = pd.Series(pd.NA, index=out.index, dtype="Int64")
@@ -268,9 +272,18 @@ def parse_call_report(path: Path | str) -> CallReportLoad:
             rows = (forms == form).to_numpy()
             col[rows] = columns[code][rows]
         if f.zero_where_not_on_form:
-            col, zeros = _resolve_foreign_blank(ident, col, forms, columns, base["rssd_id"])
+            col, zeros, bad = _resolve_foreign_blank(col, forms, columns)
             structural[ident] = zeros
+            for i in np.flatnonzero(bad):
+                failed.append(
+                    _foreign_blank_exclusion(
+                        ident, f, base.iloc[int(i)], columns, int(i), report_date
+                    )
+                )
         out[ident] = col
+
+    excluded = out["rssd_id"].isin({e.rssd_id for e in failed})
+    out = out[~excluded].reset_index(drop=True)
 
     return CallReportLoad(
         frame=out[list(BANK_ID_COLUMNS) + list(CALL_REPORT_FIELDS)],
@@ -279,34 +292,63 @@ def parse_call_report(path: Path | str) -> CallReportLoad:
         filers_by_form={k: int((form_codes == k).sum()) for k in sorted(_FORMS)},
         structural_zeros=structural,
         located=located,
+        exclusions=failed,
     )
 
 
 def _resolve_foreign_blank(
-    ident: str,
-    col: pd.Series,
-    forms: pd.Series,
-    columns: dict[str, pd.Series],
-    rssd: pd.Series,
-) -> tuple[pd.Series, int]:
+    col: pd.Series, forms: pd.Series, columns: dict[str, pd.Series]
+) -> tuple[pd.Series, int, np.ndarray]:
     """Blank foreign-office item on a 031 -> 0, only when the filer shows no foreign
-    offices; otherwise raise."""
+    offices: consolidated loans equal domestic loans and foreign-office deposits are blank
+    or 0. A blank on a filer that does not meet that test cannot be resolved; it is returned
+    in the mask (third value) so the caller excludes the record. The rule is never loosened
+    to fit a record."""
     blank = (forms == FilingForm.FFIEC_031).to_numpy() & col.isna().to_numpy()
     if not blank.any():
-        return col, 0
+        return col, 0, np.zeros(len(col), dtype=bool)
     same_loans = (columns[_LOANS_CONSOLIDATED] == columns[_LOANS_DOMESTIC]).fillna(False)
     dep = columns[_DEPOSITS_FOREIGN]
     no_foreign_deposits = (dep.isna() | (dep == 0)).to_numpy()
     ok = same_loans.to_numpy(dtype=bool) & no_foreign_deposits
     bad = blank & ~ok
-    if bad.any():
-        raise ValueError(
-            f"{ident}: blank on FFIEC 031 for filers that report foreign-office activity: "
-            f"{list(rssd[bad][:10])}"
-        )
     col = col.copy()
-    col[blank] = 0
-    return col, int(blank.sum())
+    col[blank & ok] = 0
+    return col, int((blank & ok).sum()), bad
+
+
+def _value(columns: dict[str, pd.Series], code: str, i: int) -> int | None:
+    v = columns[code].iloc[i]
+    return None if pd.isna(v) else int(v)
+
+
+def _foreign_blank_exclusion(
+    ident: str,
+    f: SourceField,
+    row: pd.Series,
+    columns: dict[str, pd.Series],
+    i: int,
+    report_date: pd.Timestamp,
+) -> Exclusion:
+    code = code_for(f, FilingForm.FFIEC_031)
+    assert code is not None
+    return Exclusion(
+        rssd_id=int(row["rssd_id"]),
+        report_date=report_date.date().isoformat(),
+        institution_name=str(row["institution_name"]),
+        check="foreign_office_blank",
+        reason=(
+            f"{ident} ({code}) is blank on FFIEC 031 and the filer does not show zero "
+            f"foreign-office activity ({_LOANS_CONSOLIDATED} = {_LOANS_DOMESTIC} and "
+            f"{_DEPOSITS_FOREIGN} blank or 0), so the blank cannot be read as 0"
+        ),
+        failed_values={
+            code: None,
+            _LOANS_CONSOLIDATED: _value(columns, _LOANS_CONSOLIDATED, i),
+            _LOANS_DOMESTIC: _value(columns, _LOANS_DOMESTIC, i),
+            _DEPOSITS_FOREIGN: _value(columns, _DEPOSITS_FOREIGN, i),
+        },
+    )
 
 
 # ---- download --------------------------------------------------------------------------

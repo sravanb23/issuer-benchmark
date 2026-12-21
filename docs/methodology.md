@@ -1359,3 +1359,169 @@ out.
 * A test asserts that no committed fixture holds an API key. It also checks that the
   detector catches keys planted at runtime, so it cannot pass vacuously.
 * CI runs with no network, as before.
+
+## 15. Twelve quarters, and bank-quarter exclusions (M9)
+
+### The backfill
+
+`issuer-benchmark backfill` runs the existing Call Report and UBPR loaders, unchanged, over
+2023-03-31 to 2025-12-31. Every declared field was in force for the whole span (RIADJJ33 from
+2019, RCONHK16/HK17 from 2017), so there is no period-aware field mapping. No quarter is
+missing a declared field. FR Y-9C is never fetched. The 2025-12-31 quarter is cached; for
+2025-03-31 a manual file is present but not imported; the other ten quarters have no Y-9C.
+
+| Quarter | Call Report filers | Panel | Excluded |
+|---|---|---|---|
+| 2023-03-31 | 4,724 | 4,724 | 0 |
+| 2023-06-30 | 4,697 | 4,697 | 0 |
+| 2023-09-30 | 4,669 | 4,668 | 1 |
+| 2023-12-31 | 4,641 | 4,641 | 0 |
+| 2024-03-31 | 4,623 | 4,623 | 0 |
+| 2024-06-30 | 4,594 | 4,593 | 1 |
+| 2024-09-30 | 4,572 | 4,571 | 1 |
+| 2024-12-31 | 4,543 | 4,543 | 0 |
+| 2025-03-31 | 4,519 | 4,519 | 0 |
+| 2025-06-30 | 4,477 | 4,477 | 0 |
+| 2025-09-30 | 4,435 | 4,435 | 0 |
+| 2025-12-31 | 4,394 | 4,394 | 0 |
+
+Interchange (RIADF555) is collected from FFIEC 051 filers in the December report only: about
+3,300 to 3,500 of them report it each December, and 1 to 8 in other quarters. Across this span
+the interchange series therefore has three annual points (2023, 2024, 2025), not twelve.
+FFIEC 031 and 041 filers report it every quarter. Every exhibit that plots interchange says so.
+
+### Exclusions
+
+When one bank's record fails a data-quality check, that bank is dropped from that quarter and
+the quarter is kept. The checks are not relaxed, and no value is filled, imputed or corrected.
+
+* The foreign-office rule (section 3) sets a blank foreign-office item on an FFIEC 031 to 0
+  only when consolidated loans equal domestic loans and foreign-office deposits are blank or
+  0. A blank that fails that test used to stop the whole quarter. It now excludes that
+  filer's record.
+* The value checks in `validate_bank_quarters` that a single record can fail (a negative value
+  where none is allowed, a required field left blank, loans above assets, card loans above
+  loans) name the failing rows (`schema.panel.row_failures`). Those rows are dropped, and the
+  rest of the quarter must still pass `validate_bank_quarters`, which is unchanged.
+* The structural checks (columns, keys, dtypes, form consistency, whole thousands) still fail
+  the quarter: they catch parser errors, which dropping rows would hide.
+* More than 10 excluded banks in one quarter fails the quarter outright, for the same reason.
+
+The run writes every exclusion to `docs/exclusions.csv`: `rssd_id, report_date,
+institution_name, check, reason, failed_values, reviewed, assessment`. A run replaces the rows
+for the quarters it loaded and keeps the rest, so the file's row count is the running count.
+An exclusion without a written assessment (`sources.exclusions.ASSESSMENTS`) is written as
+`reviewed = no` and printed as UNREVIEWED. A test requires every row of the committed file to
+be reviewed and listed below.
+
+Running count: **3** bank-quarters.
+
+| RSSD | Period | Bank | Check | Values that failed |
+|---|---|---|---|---|
+| 694904 | 2023-09-30 | Flagstar Bank, N.A. | foreign-office blank | RCFN3404 blank; RCFD2122 85,920,917; RCON2122 85,920,916; RCFN2200 0 |
+| 694904 | 2024-06-30 | Flagstar Bank, N.A. | foreign-office blank | RCFN3404 blank; RCFD2122 82,398,175; RCON2122 82,398,174; RCFN2200 0 |
+| 296858 | 2024-09-30 | First National Bank of Lindsay, OK | negative value | RCON3123 (allowance) −7,427 |
+
+**Why Flagstar has two gaps.** Flagstar filed FFIEC 041 at 2023-03-31 and 2023-06-30 and
+FFIEC 031 from 2023-09-30, so ten of the twelve quarters are on the 031. In two of those ten,
+consolidated loans exceed domestic loans by $1 thousand. In the other eight the two figures
+match exactly, and foreign-office deposits are 0 or blank in all ten. This reads as rounding
+rather than foreign-office activity. The rule is not changed: it cannot tell a $1 thousand
+rounding difference from a $1 thousand foreign loan. The record is excluded rather than
+guessed at.
+
+**Lindsay.** The allowance for credit losses is −$7,427 thousand, against +$2,753 thousand
+and +$2,768 thousand in the two prior quarters, on about $114 million of assets. A negative
+allowance is not a valid balance. The bank files no Call Report after this quarter. A closure
+would explain that, but it has not been verified here.
+
+Exhibits draw an excluded bank-quarter as a gap. The rank-migration exhibit does not carry
+Flagstar's prior rank across its two missing quarters.
+
+## 16. Exhibits, the workbench and the deck (M9)
+
+### One computation, one renderer
+
+* `exhibits.bundle.build_bundle` runs the existing pipeline unchanged and stores what the
+  exhibits show. That covers the metric results, the medoid clusters and kNN sets, each
+  selected institution's scorecard against both peer definitions, the peer set behind every
+  row, DuPont, Oaxaca, the twelve-quarter ranks, interchange coverage, panel counts and
+  exclusions.
+* The scorecards come from the same `PipelineContext.scorecard` the M8 validator
+  recomputes from.
+* `exhibits.render` draws every exhibit as PNG bytes from that bundle. The Streamlit
+  workbench and the PowerPoint deck show those bytes and draw nothing themselves.
+* Each figure's SHA-256 is printed under it in the app and stored in the slide notes. A test
+  compares the app's figures with the deck's, byte for byte.
+* Nothing in the renderer, the app or the deck computes a metric, a gate or an interval.
+
+### Gate states are drawn, not inferred
+
+Every gated figure wears one of five states, each with a fill, a texture and a text label,
+so colour never carries a state alone:
+
+| State | Drawn as |
+|---|---|
+| Material | solid blue |
+| Significant but small | light blue |
+| Not significant | grey |
+| Underpowered: not tested | white with a hatch; no interval, no quartile, no gap |
+| Descriptor: not gated | hollow diamond; position only, "higher means larger, not better" |
+
+The DuPont residual is not a metric, so it is drawn as "not a metric: not gated". An
+underpowered comparison shows the peers' values and the institution's value, names the state
+and the number of contributing peers, and draws nothing that reads as a finding.
+
+### The exhibits
+
+* **Peer scorecard.** Every gated metric, then the descriptors below a dashed line. Each row
+  shows the value, the peer median, the gap with its interval, the percentile rank with its
+  95% bootstrap interval, and the gate state.
+* **Quartile position.** One metric: the peers' values, the peer interquartile range and
+  median, and the institution's value. The rank interval and the gate state are written
+  above it.
+* **DuPont waterfall.** The ROA gap to the peer *mean*, split into terms. Each term's bar
+  wears its own metric's gate state, and ROA's gate state (against the median) is stated
+  beside the chart.
+* **Oaxaca split.** On the declared issuer groups there is no decomposition at 2025-12-31 (5
+  and 10 institutions against a minimum of 20), and the exhibit says so. When there is a
+  decomposition and the gap's interval includes 0, it says that and plots no components.
+* **Rank migration.** Twelve quarters of percentile rank against the peer set fixed at the
+  target quarter. A missing quarter is a gap with its reason: excluded, not filed, no value,
+  or December-only interchange. Nothing is interpolated or carried forward. Flagstar's two
+  excluded quarters are gaps. Interchange plots one point a year, and the exhibit says so.
+* **Peer grouping.** Every clustered bank by card share of loans and loans/assets, with
+  UBPR's card-specialist cut-offs drawn. The card cluster is highlighted, and the banks UBPR
+  classifies elsewhere are named. The loans/assets line approximates UBPR's second test,
+  which also counts securitized and sold cards; the exhibit says so.
+* **Interchange coverage.** Disclosers, eligible non-disclosers and not applicable, per
+  medoid cluster at the latest December, with the three Decembers side by side.
+
+Every exhibit prints its period and coverage inside the image.
+
+### The one command
+
+`issuer-benchmark run --institution <RSSD>` does six things in order:
+
+1. Checks for the manual FR Y-9C and NIC relationship files for the target quarter. If
+   either is missing it stops before loading anything, lists what it cannot do without them
+   and writes nothing.
+2. Loads the twelve quarters. Any quarter that fails to load stops the run.
+3. Computes the bundle.
+4. Writes the deck.
+5. Starts the dashboard on 127.0.0.1.
+6. Waits until the dashboard answers its health check.
+
+The Y-9C is used for the target quarter only. The rank migration needs only bank-level data.
+
+### Tests and the network
+
+The exhibit tests run on a synthetic twelve-quarter panel with a seven-bank card cluster, so
+every gated metric against that cluster is underpowered. Two tests may connect to 127.0.0.1
+and nothing else (`@pytest.mark.loopback_only`):
+
+* the test that starts the dashboard;
+* the app test, because on Windows asyncio's internal pipe uses a loopback socket.
+
+In CI the namespace brings up the loopback interface only, and `offline-checks.sh` first
+proves that no other host is reachable and no other interface is up.

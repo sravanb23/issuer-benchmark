@@ -4,6 +4,7 @@ makes any attempt fail)."""
 
 from __future__ import annotations
 
+import dataclasses
 import socket
 import urllib.request
 import zipfile
@@ -27,9 +28,16 @@ from issuer_benchmark.schema.keys import (
     parse_report_date,
     parse_rssd,
 )
-from issuer_benchmark.schema.panel import validate_bank_quarters, validate_tccp_products
+from issuer_benchmark.schema.panel import (
+    BANK_QUARTER_COLUMNS,
+    PanelValidationError,
+    validate_bank_quarters,
+    validate_tccp_products,
+)
 from issuer_benchmark.sources import (
+    ExcludedRecordsError,
     assemble_bank_quarters,
+    assemble_panel,
     check_consolidation,
     load_quarter,
 )
@@ -43,11 +51,13 @@ from issuer_benchmark.sources.base import (
 )
 from issuer_benchmark.sources.call_report import (
     PUBLISHED_COUNTS,
+    CallReportLoad,
     MissingFieldError,
     check_institution_count,
     code_for,
     parse_call_report,
 )
+from issuer_benchmark.sources.exclusions import MAX_EXCLUSIONS_PER_QUARTER, ExclusionLimitError
 from issuer_benchmark.sources.tccp import (
     MAPPED_BASES,
     confirmed_mapping,
@@ -233,8 +243,54 @@ def test_blank_foreign_office_items_on_the_031_become_zero_only_with_evidence(
 
     bad = tmp_path / "call.zip"
     _rewrite_zip(CALL, bad, "Schedule RCCI", foreign_loans)
-    with pytest.raises(ValueError, match="foreign-office activity"):
-        parse_call_report(bad)
+    # The blank cannot be read as 0, so the record is excluded, never guessed at.
+    load = parse_call_report(bad)
+    assert SYNCHRONY not in set(load.frame["rssd_id"])
+    assert {e.rssd_id for e in load.exclusions} == {SYNCHRONY}
+    e = load.exclusions[0]
+    assert e.check == "foreign_office_blank" and e.report_date == "2025-12-31"
+    assert e.failed_values["RCFD2122"] == e.failed_values["RCON2122"] + 1000
+    # The panel keeps the quarter without Synchrony, and hands the exclusion on.
+    panel = assemble_panel(load, parse_ubpr(UBPR, DATE))
+    assert SYNCHRONY not in set(panel.frame["rssd_id"])
+    assert panel.exclusions == load.exclusions  # one row per failing field, both fields here
+    assert {x.reason.split()[0] for x in panel.exclusions} == {
+        "cr_deposits_foreign",
+        "cr_avg_ib_deposits_foreign",
+    }
+    # The old entry point refuses to drop a bank silently.
+    with pytest.raises(ExcludedRecordsError, match=str(SYNCHRONY)):
+        assemble_bank_quarters(load, parse_ubpr(UBPR, DATE))
+
+
+def test_a_value_check_failure_excludes_that_bank_quarter_and_keeps_the_quarter(
+    call: CallReportLoad,
+) -> None:
+    ub = parse_ubpr(UBPR, DATE)
+    f = call.frame.copy()
+    f["cr_allowance_loans_leases"] = f["cr_allowance_loans_leases"].astype("Int64")
+    f.loc[f["rssd_id"] == MECHANICS, "cr_allowance_loans_leases"] = -7427
+    broken = dataclasses.replace(call, frame=f)
+    with pytest.raises(PanelValidationError, match="negative values"):
+        validate_bank_quarters(  # the validator itself is unchanged and still refuses it
+            broken.frame.merge(ub.frame, on=["rssd_id", "report_date"])[list(BANK_QUARTER_COLUMNS)]
+        )
+    panel = assemble_panel(broken, ub)
+    assert len(panel.frame) == len(call.frame) - 1
+    assert MECHANICS not in set(panel.frame["rssd_id"])
+    (e,) = panel.exclusions
+    assert (e.rssd_id, e.check) == (MECHANICS, "negative_value")
+    assert e.failed_values == {"cr_allowance_loans_leases": -7427.0}
+
+
+def test_too_many_exclusions_fail_the_quarter(call: CallReportLoad) -> None:
+    ub = parse_ubpr(UBPR, DATE)
+    f = call.frame.copy()
+    victims = list(f["rssd_id"][: MAX_EXCLUSIONS_PER_QUARTER + 1])
+    f["cr_allowance_loans_leases"] = f["cr_allowance_loans_leases"].astype("Int64")
+    f.loc[f["rssd_id"].isin(victims), "cr_allowance_loans_leases"] = -1
+    with pytest.raises(ExclusionLimitError, match="parser or a field"):
+        assemble_panel(dataclasses.replace(call, frame=f), ub)
 
 
 def test_a_stored_zero_interchange_is_never_a_disclosed_amount(bank: pd.DataFrame) -> None:

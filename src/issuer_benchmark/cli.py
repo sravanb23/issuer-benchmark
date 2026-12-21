@@ -234,6 +234,43 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
     imp.set_defaults(func=_cmd_import_manual)
 
+    bf = sub.add_parser(
+        "backfill",
+        help="run the Call Report and UBPR loaders over a quarter range; report per quarter",
+    )
+    bf.add_argument("--start", default="2023-03-31")
+    bf.add_argument("--end", default=TARGET_QUARTER)
+    bf.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
+    bf.add_argument("--offline", action="store_true", help="never fetch; use the cache only")
+    bf.add_argument("--report", type=Path, help="also write the per-quarter report as JSON")
+    bf.add_argument(
+        "--exclusions",
+        type=Path,
+        default=Path("docs") / "exclusions.csv",
+        help="exclusions table to update (rows for the quarters run are replaced)",
+    )
+    bf.set_defaults(func=_cmd_backfill)
+
+    run = sub.add_parser(
+        "run",
+        help="clean checkout to deck and dashboard: load 12 quarters, compute, write the "
+        "deck, start the dashboard (needs the manual FR Y-9C drop for the target quarter)",
+    )
+    run.add_argument("--institution", type=int, required=True, help="RSSD ID for the deck")
+    run.add_argument("--metric", default="return_on_assets", help="metric for the per-metric "
+                     "exhibits (quartile position, rank migration)")  # fmt: skip
+    run.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
+    run.add_argument("--out", type=Path, default=Path("data") / "processed" / "m9")
+    run.add_argument("--offline", action="store_true", help="never fetch; use the cache only")
+    run.add_argument("--resamples", type=int, default=None, help="bootstrap resamples")
+    run.add_argument("--port", type=int, default=8501)
+    run.add_argument(
+        "--check-dashboard",
+        action="store_true",
+        help="start the dashboard, confirm it answers, then stop it and exit",
+    )
+    run.set_defaults(func=_cmd_run)
+
     val = sub.add_parser(
         "validate-narrative",
         help="recompute every cited figure and check every claim; exit 1 on any failure",
@@ -242,6 +279,71 @@ def build_parser() -> argparse.ArgumentParser:
     val.add_argument("--date", default=TARGET_QUARTER, help="report date whose pipeline to load")
     val.set_defaults(func=_cmd_validate_narrative)
     return parser
+
+
+def _cmd_backfill(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from issuer_benchmark.sources.backfill import backfill
+    from issuer_benchmark.sources.base import Cache, RefreshPolicy
+    from issuer_benchmark.sources.exclusions import write_exclusions
+
+    policy = RefreshPolicy.offline(accept_stale=True) if args.offline else RefreshPolicy()
+    rows = backfill(args.start, args.end, Cache(args.raw_dir), policy)
+    for r in rows:
+        status = r.missing_fields or r.error or "ok"
+        print(
+            f"{r.report_date}  filers {r.call_report_filers}  ubpr {r.ubpr_banks}  "
+            f"panel {r.bank_quarters}  excluded {len(r.exclusions)}  "
+            f"interchange {r.interchange_disclosers_by_form}  y9c {r.y9c}  {status}"
+        )
+    if args.report:
+        Path(args.report).write_text(json.dumps([asdict(r) for r in rows], indent=2), "utf-8")
+    loaded = [r.report_date for r in rows if not (r.missing_fields or r.error)]
+    table = write_exclusions(
+        args.exclusions, [e for r in rows for e in r.exclusions], quarters=loaded
+    )
+    print(f"exclusions: {len(table)} bank-quarter(s) in {args.exclusions}")
+    for e in table:
+        flag = "" if e["reviewed"] == "yes" else "  UNREVIEWED"
+        print(f"  {e['report_date']}  {e['rssd_id']}  {e['institution_name']}  {e['check']}{flag}")
+    failed = [r.report_date for r in rows if r.missing_fields or r.error]
+    if failed:
+        print(f"FAILED quarters: {failed}")
+    return 1 if failed else 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    from issuer_benchmark.analysis.bootstrap import DEFAULT_RESAMPLES
+    from issuer_benchmark.exhibits.pipeline import ManualDataMissing, RunFailed, run
+    from issuer_benchmark.sources.base import RefreshPolicy
+
+    policy = RefreshPolicy.offline(accept_stale=True) if args.offline else RefreshPolicy()
+    try:
+        result = run(
+            args.institution,
+            raw_dir=args.raw_dir,
+            out_dir=args.out,
+            metric=args.metric,
+            policy=policy,
+            resamples=args.resamples or DEFAULT_RESAMPLES,
+            port=args.port,
+        )
+    except (ManualDataMissing, RunFailed) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    assert result.server is not None
+    if args.check_dashboard:
+        result.server.terminate()
+        result.server.wait(timeout=30)
+        print("dashboard answered its health check; stopped (--check-dashboard)")
+        return 0
+    print("dashboard running; Ctrl-C to stop")
+    try:
+        result.server.wait()
+    except KeyboardInterrupt:
+        result.server.terminate()
+    return 0
 
 
 def _cmd_validate_narrative(args: argparse.Namespace) -> int:
