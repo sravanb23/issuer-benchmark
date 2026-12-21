@@ -90,7 +90,7 @@ first, and stops and names any that are missing.
 | `cfpb_tccp-data_2025-12-31.xlsx` (TCCP) | https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.xlsx | `tccp` |
 
 ```bash
-issuer-benchmark import-manual y9c BHCF20251231.ZIP --date 2025-12-31 \
+issuer-benchmark import-manual --source y9c --file BHCF20251231.ZIP --date 2025-12-31 \
     --retrieved <download time, ISO 8601 with timezone> --origin <URL you downloaded from>
 # likewise for nic_relationships and tccp
 ```

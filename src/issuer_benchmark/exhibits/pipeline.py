@@ -118,7 +118,7 @@ def preflight(cache: Cache, target: str) -> None:
         "Nothing was loaded and nothing was written.",
         "To fix: download the NIC files from https://www.ffiec.gov/npw/FinancialReport/"
         "DataDownload (and the TCCP workbook from the CFPB URL above), then for each run",
-        "  issuer-benchmark import-manual <source> <file> --date "
+        "  issuer-benchmark import-manual --source <source> --file <file> --date "
         f"{target} --retrieved <ISO time with timezone> --origin <URL>",
     ]
     if waiting:
