@@ -1,83 +1,147 @@
 # issuer-benchmark
 
-Benchmarking US bank card issuers against structurally similar peers, from public regulatory
-data: FFIEC Call Reports and UBPR, FR Y-9C, and the CFPB Terms of Credit Card Plans survey.
+It compares a US bank with banks that are structurally like it, using only public regulatory
+data (FFIEC Call Report and UBPR, FR Y-9C, CFPB TCCP), and reports each metric's gap as real
+and large, real but small, not significant, or untestable. Every number it shows, including
+every number in its model-drafted narrative, is recomputed from the pipeline before it is shown.
 
-## What public data can and cannot support
+## Finding: fixed-threshold peer groups misclassify card specialists, and the largest issuers have no comparable peers in public data
 
-The 2025-12-31 quarter: 4,394 banks, 20 bank-level metrics.
+At 2025-12-31, 4,303 banks were clustered on structure alone (log assets, deposits/assets, card
+share of loans, loans/assets) with k-medoids at UBPR's own granularity, k = 21:
 
-* Against the primary peer groups (medoid clusters), **1.3% of gated institution–metric
-  pairs are underpowered**: fewer than 20 contributing peers, so no interval is produced. But
-  that 1.3% is concentrated where this project is aimed:
-  * **every gated metric for all 14 card specialists** (Capital One, Synchrony, American
-    Express, Barclays, ...): their cluster holds only 14 banks;
-  * **all 25 of 25 `interchange_yield` pairs**: too few disclosers in any one peer group.
-* **Nearest-neighbour peer sets make the card specialists testable, not comparable.** The
-  20 nearest banks to Synchrony lie 1.7 to 17.6 apart in the standardized feature space; the
-  typical bank's 20th neighbour lies 0.30 away. Seven of the 20 come from outside the card
-  cluster: First National Bank of Omaha, Lead Bank, Citibank, a bankers' bank, and others.
-* **Statistical significance against a large peer group is cheap.** JPMorgan Chase differs
-  "significantly" from its 137-bank peer median on 12 of its 14 tested performance metrics.
-  Requiring the gap to be at least half the peers' interquartile range as well cuts that to
-  7; the other 5 are real but economically trivial.
-* **Descriptors are reported, not gated.** Metrics with no meaningful direction (total
-  assets, card loans, card share, deposits / assets, allowance coverage) show value, peer
-  median and percentile position, and read `DESCRIPTOR` in every gate column. Being 65 IQRs
-  larger than one's peers is a description, not a finding.
-* **Every figure in a narrative is recomputed before it is believed.** Narrative text cites
-  each number and each comparison with peers in a machine-readable marker.
-  `issuer-benchmark validate-narrative` recomputes every figure from the pipeline. It
-  fails on any mismatch beyond a per-unit tolerance, on any uncited numeral, and on any
-  claim the gate does not support, such as calling an underpowered comparison "below
-  peers".
+* **One 14-bank cluster holds all 10 of UBPR's credit card specialty banks.** It is the same 14
+  banks at k = 7, 9 and 21.
+* **It also holds four banks UBPR classifies elsewhere**:
+  * **TD Bank USA** holds 97.7% of its loans in cards, but UBPR places it in C2, the $10–100
+    billion commercial banks. Its loans are 28% of assets, and UBPR's test requires loans plus
+    securitized cards to exceed 50% of assets.
+  * **USAA FSB** (40.6% cards, UBPR group S101), **Varo** (40.2%, C6) and **1st Financial Bank
+    USA** (37.4%, C4) fall under UBPR's 50% card-share bar.
+* **Overall agreement with UBPR is low** at matched granularity: ARI 0.129. Mean silhouette is
+  0.19–0.27 at every k from 2 to 30. US banks form a continuum, and the card specialists are the
+  one clear exception.
+* **No member of that cluster can be tested against it.** Each member has 13 peers against a
+  minimum of 20, so all 15 gated metrics are underpowered for all 14 banks.
+* **Nearest-neighbour peers make the specialists testable, not comparable.** In the standardized
+  feature space, a typical bank's 20th-nearest neighbour is 0.31 away. Synchrony's *nearest* is
+  1.71 away, 5.6 times as far, and its 20th is 17.56 away, 57 times as far.
 
-These are findings about what the public data supports, reported rather than engineered
-around. Details and every number: [docs/methodology.md](docs/methodology.md), sections 10–14.
+**What was not found.** The original hypothesis was that mid-size card issuers' efficiency
+disadvantage against large issuers is mix rather than cost discipline. **It was not testable.**
+Of 29 card issuers, 5 are mid-size ($10–100 billion) and 10 are large ($100 billion and over),
+against a minimum of 20 per group, so no decomposition is produced.
 
-## What is here
+The same decomposition over all banks on those size boundaries is well powered: 124 mid-size
+banks against 31 large. Mid-size banks' mean efficiency ratio is 55.77% against 53.05%, a gap of
++2.72 pp. **The gap's 95% bootstrap interval, −2.77 to +8.49 pp, includes zero**, so none of it is
+attributed to mix or to cost.
 
-| Package | What it does |
-|---|---|
-| `issuer_benchmark.sources` | Loaders for Call Report, UBPR, FR Y-9C, NIC relationships and TCCP, through a vintage-keyed cache |
-| `issuer_benchmark.metrics` | 22 metrics with declared, verified source fields, explicit disclosure rules and null reasons |
-| `issuer_benchmark.peers` | Structural features, deterministic k-medoids peer groups validated against UBPR's, and nearest-neighbour peer sets |
-| `issuer_benchmark.analysis` | Quartile position, institution-axis bootstrap, and the materiality gate: significant AND large, with Benjamini–Hochberg; DuPont and Oaxaca–Blinder decompositions |
-| `issuer_benchmark.narrative` | Citation markers, the narrative validator, and draft generation behind a swappable model interface |
-| `issuer_benchmark.exhibits` | The exhibit set (one renderer), the Streamlit workbench and the PowerPoint deck, over a computed bundle |
+![Peer grouping, 2025-12-31](docs/img/peer_grouping_2025-12-31.png)
 
-Every decision and limitation is recorded in [docs/methodology.md](docs/methodology.md); the
-metric dictionary is in [docs/metrics.md](docs/metrics.md).
+Every figure above is in `findings.json`, which `issuer-benchmark run` writes on each run.
 
-## Install
+## Why the method holds up
+
+Each point below can be checked in a minute.
+
+1. **Peer groups use structure, never outcomes.** The four features are `FEATURES` in
+   [peers/features.py](src/issuer_benchmark/peers/features.py). Cost of funds, noninterest
+   income and interchange yield were rejected as outcomes
+   ([methodology §4](docs/methodology.md#4-peer-groups)).
+2. **Non-disclosure is never zero.** A bank below the RI-E threshold need not itemize
+   interchange. Its interchange yield is null with reason `THRESHOLD_GATED`, never computed from
+   zero ([§2](docs/methodology.md#2-disclosure-why-non-disclosure-is-never-zero)).
+3. **"Material" is a conjunction with a floor on power.**
+   * The bootstrap 95% interval (4,000 resamples of peer institutions) must exclude 0, **and**
+     the gap must be at least half the peers' interquartile range.
+   * With fewer than 20 contributing peers, no interval is produced and the metric reads
+     UNDERPOWERED, never "no gap".
+   * Benjamini–Hochberg runs over a declared 15-metric family.
+   * The measured false-positive rate is 0.056
+     ([§5–6](docs/methodology.md#5-the-significance-gate)).
+4. **The narrative validator has caught a real error.** On real data, the generator's
+   formatter wrote JPMorgan Chase's assets-per-employee gap (+$4.8 million) as `$+5 million`. The
+   validator recomputed all 103 figures within tolerance and still failed the run on that unit.
+   The synthetic suite had passed with the bug in place. Every numeral in a narrative must carry
+   a marker naming its metric key; an uncited number, or a claim the gate does not support, fails
+   the run ([§8](docs/methodology.md#8-the-narrative-and-its-validator)).
+5. **Runs are reproducible to the file.** `findings.json` records the SHA-256 and retrieval time
+   of every source file read (18 for this finding). CI runs the whole suite inside a network
+   namespace that has only loopback.
+
+## Run it
 
 Requires Python 3.11 or 3.12.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-pip install -e ".[narrative]"    # only to generate drafts (Anthropic SDK); never needed to validate
-pip install -e ".[exhibits]"     # the exhibits, the dashboard and the deck
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[dev,exhibits]"                        # add ,narrative to draft narratives
 ```
 
-## One command: deck and dashboard
+**Manual step: download three files by hand for 2025-12-31.** FFIEC NIC and CFPB refuse
+scripted downloads, and this tool does not work around that. The run checks for these files
+first, and stops and names any that are missing.
+
+| File | Where | Import as |
+|---|---|---|
+| `BHCF20251231.ZIP` (FR Y-9C) | https://www.ffiec.gov/npw/FinancialReport/DataDownload | `y9c` |
+| `CSV_RELATIONSHIPS.zip` (NIC relationships) | same page | `nic_relationships` |
+| `cfpb_tccp-data_2025-12-31.xlsx` (TCCP) | https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.xlsx | `tccp` |
 
 ```bash
-issuer-benchmark run --institution <RSSD>
+issuer-benchmark import-manual y9c BHCF20251231.ZIP --date 2025-12-31 \
+    --retrieved <download time, ISO 8601 with timezone> --origin <URL you downloaded from>
+# likewise for nic_relationships and tccp
 ```
 
-This loads the twelve quarters 2023-03-31 to 2025-12-31 (Call Report and UBPR from FFIEC CDR,
-cached), computes the exhibit bundle, writes `data/processed/m9/deck_<RSSD>.pptx`, and starts
-the dashboard on http://127.0.0.1:8501. It needs the manual FR Y-9C and NIC relationship
-files for 2025-12-31 (see Data). Without them it stops before loading anything, lists what
-it cannot do, and writes nothing. `--offline` uses the cache only; `--check-dashboard`
-confirms the dashboard answers, then stops it.
+**Then the one command:**
 
-## Data
+```bash
+issuer-benchmark run --institution 1216022        # Synchrony Bank; any RSSD ID works
+```
 
-Raw agency files are cached under `data/raw/` (git-ignored); nothing is committed. CDR files
-(Call Report, UBPR) are fetched by `issuer-benchmark load`. NIC (FR Y-9C, relationships) and
-the CFPB TCCP file refuse scripted clients, so they are downloaded in a browser and brought
-in with `issuer-benchmark import-manual`, which records origin and download time. Tests use
-small committed real samples and a synthetic panel, and run with networking disabled.
+It downloads the twelve quarters of Call Report and UBPR from FFIEC CDR, then writes to
+`data/processed/run/`:
+
+* `findings.json`: the finding above, plus source vintages;
+* `bundle/`: every computed table;
+* `deck_<RSSD>.pptx`;
+* `exclusions.csv`.
+
+It then starts the workbench on http://127.0.0.1:8501. Add `--narrative` (with
+`ANTHROPIC_API_KEY` set) to draft and validate the narrative in the same run; a draft that fails
+validation fails the run. `issuer-benchmark validate-narrative <file>` checks any narrative
+against the pipeline.
+
+Agency files are cached under `data/raw/` (git-ignored); none is committed. On a laptop the
+full run takes about seven minutes once the files are cached.
+
+## Limitations
+
+* **F555 mixes debit and credit interchange and is a net line.** The interchange yield is biased
+  upward where debit is large relative to the card book. Rewards contra items make it negative
+  for some issuers: Citibank −1.0%, Goldman Sachs −2.3%. JPMorgan reports 0 on a $216 billion
+  card book.
+* **FFIEC 031 scope mismatch.** Card balances in the average are domestic, while interchange and
+  charge-offs are consolidated. This is material only at Capital One (3.0% of card loans abroad)
+  and Citibank (3.7%).
+* **Interchange is December-only for FFIEC 051 filers** (76% of banks), so the twelve-quarter
+  series has three interchange points.
+* **NIC structure files are current snapshots,** not archived as-of vintages. Holding companies
+  are attached for the target quarter only.
+* **FR Y-9C, NIC and TCCP need a manual download.** The finding does not depend on them, but the
+  run requires them.
+* **UBPR's card test cannot be reproduced exactly.** Securitized and sold cards are not loaded,
+  so TD Bank USA's failure of the test is inferred from loans/assets.
+* **The two TCCP pricing metrics compute nothing on real data.** They join on exact name, which
+  never matches. A reviewed RSSD crosswalk exists but is not wired in.
+* **One quarter, cross-sectional.** Pooling quarters would change the resampling unit and was
+  ruled out. That is why the card specialists stay untestable.
+* **Three bank-quarters are excluded** for failed data checks. They are listed with their values
+  in [docs/exclusions.csv](docs/exclusions.csv) and drawn as gaps, never interpolated.
+* **kNN peer sets for card specialists** reach outside anything comparable. They are reported
+  beside the cluster result, never in place of it.
+
+Every decision, number and limitation:
+[docs/methodology.md](docs/methodology.md). Metric definitions: [docs/metrics.md](docs/metrics.md).

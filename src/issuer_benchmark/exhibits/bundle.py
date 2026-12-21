@@ -49,6 +49,7 @@ from issuer_benchmark.analysis.significance import MIN_CONTRIBUTORS, cluster_pee
 from issuer_benchmark.metrics.compute import compute_metrics
 from issuer_benchmark.metrics.dictionary import METRICS
 from issuer_benchmark.narrative.validate import GATE_COLUMN, PIPELINE_SEED, PipelineContext
+from issuer_benchmark.peers.cluster import PeerGroups
 from issuer_benchmark.peers.features import FEATURES, build_features
 from issuer_benchmark.peers.knn import KnnSpace
 from issuer_benchmark.peers.validate import cluster_at_ubpr_granularity, compare_with_ubpr
@@ -296,17 +297,22 @@ def build_bundle(
     seed: int = PIPELINE_SEED,
     resamples: int = DEFAULT_RESAMPLES,
     notes: Mapping[str, object] | None = None,
+    peer_groups: PeerGroups | None = None,
 ) -> Bundle:
     """Run the pipeline on ``panels`` (ISO report date -> validated bank-quarter panel, after
     exclusions) and collect what the exhibits show. ``institutions`` defaults to the card
-    cluster's members; ``also`` adds institutions to whichever set is used."""
+    cluster's members; ``also`` adds institutions to whichever set is used.
+    ``peer_groups``, if given, must be ``cluster_at_ubpr_granularity`` on the target panel's
+    features with the same seed; it saves recomputing them."""
     quarters = sorted(panels)
     if target not in panels:
         raise ValueError(f"target quarter {target} is not among the panels")
     results = {q: _results_frame(panels[q]) for q in quarters}
     panel = panels[target]
     fs = build_features(panel)
-    pg = cluster_at_ubpr_granularity(fs, ubpr_groups, seed=seed)
+    pg = peer_groups or cluster_at_ubpr_granularity(fs, ubpr_groups, seed=seed)
+    if pg.seed != seed or len(pg.assignments) != len(fs.features):
+        raise ValueError("peer_groups were not computed on this panel with this seed")
     groups = pg.assignments.set_index("rssd_id")["cluster"].astype("int64")
     knn = KnnSpace(fs)
     card_id = card_cluster(groups, ubpr_groups)

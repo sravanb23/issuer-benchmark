@@ -260,10 +260,17 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--metric", default="return_on_assets", help="metric for the per-metric "
                      "exhibits (quartile position, rank migration)")  # fmt: skip
     run.add_argument("--raw-dir", type=Path, default=Path("data") / "raw")
-    run.add_argument("--out", type=Path, default=Path("data") / "processed" / "m9")
+    run.add_argument("--out", type=Path, default=Path("data") / "processed" / "run")
     run.add_argument("--offline", action="store_true", help="never fetch; use the cache only")
     run.add_argument("--resamples", type=int, default=None, help="bootstrap resamples")
     run.add_argument("--port", type=int, default=8501)
+    run.add_argument(
+        "--narrative",
+        action="store_true",
+        help="draft the institution's narrative with the configured model (needs "
+        "ANTHROPIC_API_KEY) and validate it; a failing draft fails the run",
+    )
+    run.add_argument("--narrative-peers", choices=("cluster", "knn"), default="knn")
     run.add_argument(
         "--check-dashboard",
         action="store_true",
@@ -328,6 +335,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             policy=policy,
             resamples=args.resamples or DEFAULT_RESAMPLES,
             port=args.port,
+            narrative=args.narrative,
+            narrative_peers=args.narrative_peers,
         )
     except (ManualDataMissing, RunFailed) as exc:
         print(exc, file=sys.stderr)
