@@ -41,7 +41,9 @@ attributed to mix or to cost.
 
 ![Peer grouping, 2025-12-31](docs/img/peer_grouping_2025-12-31.png)
 
-Every figure above is in `findings.json`, which `issuer-benchmark run` writes on each run.
+Every figure above is in `findings.json`, which `issuer-benchmark run` writes on each run. Two
+come from scripts instead: the range of k (`scripts/card_cluster_stability.py`) and the
+silhouette range (`scripts/peer_diagnostics.py`).
 
 ## Why the method holds up
 
