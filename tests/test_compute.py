@@ -13,7 +13,7 @@ from issuer_benchmark.metrics.compute import MetricResults, compute_metrics, for
 from issuer_benchmark.metrics.dictionary import INTERCHANGE_FLOOR
 from issuer_benchmark.metrics.disclosure import NullReason, eligibility_status
 from issuer_benchmark.schema import FIELDS, FilingForm
-from tests.synthetic import GeneratorConfig, GroundTruth, SyntheticPanel, generate
+from tests.synthetic import GeneratorConfig, GroundTruth, SyntheticPanel, generate, tccp_rssd
 
 SEED = 1
 IC = "cr_interchange_fees"
@@ -28,7 +28,9 @@ def generated() -> tuple[SyntheticPanel, GroundTruth]:
 @pytest.fixture(scope="module")
 def results(generated: tuple[SyntheticPanel, GroundTruth]) -> MetricResults:
     panel, _ = generated
-    return compute_metrics(panel.bank_quarters, panel.tccp_products)
+    return compute_metrics(
+        panel.bank_quarters, panel.tccp_products, tccp_rssd=tccp_rssd(panel.tccp_products)
+    )
 
 
 def _metric(results: MetricResults, key: str, bank: pd.DataFrame) -> pd.DataFrame:
@@ -288,3 +290,64 @@ def test_compute_layer_has_no_interchange_special_case() -> None:
         text = (src / name).read_text(encoding="utf-8").lower()
         for token in ("interchange", "f555", "cr_interchange_fees"):
             assert token not in text, f"{name} special-cases {token}"
+
+
+def test_survey_rows_join_by_crosswalk_rssd_never_by_name(
+    generated: tuple[SyntheticPanel, GroundTruth],
+) -> None:
+    panel, _ = generated
+    bank, tccp = panel.bank_quarters, panel.tccp_products
+    with pytest.raises(ValueError, match="crosswalk"):
+        compute_metrics(bank, tccp)  # no name-matching fallback
+    mapping = tccp_rssd(tccp)
+    name, rssd = next(iter(mapping.items()))
+    # Same name as the bank, but no crosswalk row: it reaches nothing.
+    unmapped = {n: r for n, r in mapping.items() if n != name}
+    m = _metric(compute_metrics(bank, tccp, tccp_rssd=unmapped), "median_purchase_apr", bank)
+    assert (m[bank["rssd_id"].to_numpy() == rssd]["null_reason"] == "NOT_SURVEYED").all()
+    # A name that equals no Call Report name joins through its reviewed RSSD ID.
+    renamed = tccp.assign(
+        tccp_institution_name=tccp["tccp_institution_name"].replace(name, "SYNTH BANK, N.A.")
+    )
+    joined = _metric(
+        compute_metrics(bank, renamed, tccp_rssd={**unmapped, "SYNTH BANK, N.A.": rssd}),
+        "median_purchase_apr",
+        bank,
+    )
+    expected = _metric(compute_metrics(bank, tccp, tccp_rssd=mapping), "median_purchase_apr", bank)
+    pd.testing.assert_series_equal(joined["value"], expected["value"])
+
+
+def test_pricing_coverage_counts_the_unmatched_and_resolves_only_confirmed_rows(
+    generated: tuple[SyntheticPanel, GroundTruth],
+) -> None:
+    from issuer_benchmark.analysis.findings import pricing_findings
+    from issuer_benchmark.sources.tccp import CROSSWALK_COLUMNS
+
+    panel, _ = generated
+    bank = panel.bank_quarters
+    date = bank["report_date"].max()
+    quarter = bank[bank["report_date"] == date]
+    tccp = panel.tccp_products[panel.tccp_products["tccp_report_date"] == date]
+    union = tccp.iloc[:1].assign(tccp_institution_name="Example Federal Credit Union")
+    tccp = pd.concat([tccp, union], ignore_index=True)
+    mapping = tccp_rssd(tccp.iloc[:-1])
+    names = sorted(mapping)
+    rows = [
+        (n, str(mapping[n]), "", "exact_legal_name", "test", "confirmed", "test", "2026-12-21")
+        for n in names[1:]
+    ]
+    rows.append(
+        (names[0], str(mapping[names[0]]), "", "exact_legal_name", "test", "proposed", "", "")
+    )
+    rows.append(("Example Federal Credit Union", "", "", "unmatched_credit_union", "test",
+                 "confirmed", "test", "2026-12-21"))  # fmt: skip
+    cw = pd.DataFrame(rows, columns=list(CROSSWALK_COLUMNS))
+    out = pricing_findings(tccp, cw, quarter)
+    assert out["tccp_institutions"] == len(names) + 1
+    assert out["resolved_to_panel_banks"] == len(names) - 1  # the proposed row does not map
+    assert out["unmatched"] == {
+        "credit_unions": 1, "no_call_report_filer": 0, "proposed_not_confirmed": 1, "rejected": 0
+    }  # fmt: skip
+    apr = out["metrics"]["median_purchase_apr"]
+    assert apr["null_reasons"]["NOT_SURVEYED"] >= len(quarter) - (len(names) - 1)

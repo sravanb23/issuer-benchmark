@@ -20,7 +20,7 @@ from issuer_benchmark.metrics.aggregate import (
 )
 from issuer_benchmark.metrics.compute import MetricResults, compute_metrics
 from issuer_benchmark.metrics.disclosure import eligibility_status
-from tests.synthetic import GroundTruth, SyntheticPanel, generate
+from tests.synthetic import GroundTruth, SyntheticPanel, generate, tccp_rssd
 
 IC = "cr_interchange_fees"
 
@@ -33,7 +33,9 @@ def generated() -> tuple[SyntheticPanel, GroundTruth]:
 @pytest.fixture(scope="module")
 def results(generated: tuple[SyntheticPanel, GroundTruth]) -> MetricResults:
     panel, _ = generated
-    return compute_metrics(panel.bank_quarters, panel.tccp_products)
+    return compute_metrics(
+        panel.bank_quarters, panel.tccp_products, tccp_rssd=tccp_rssd(panel.tccp_products)
+    )
 
 
 def _eligible(frame: pd.DataFrame) -> np.ndarray:

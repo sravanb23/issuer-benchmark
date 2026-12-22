@@ -442,6 +442,13 @@ def _generate_tccp(
     ).reset_index(drop=True)
 
 
+def tccp_rssd(tccp_products: pd.DataFrame) -> dict[str, int]:
+    """The synthetic crosswalk: each surveyed "Synthetic Bank <rssd>" maps to its RSSD ID, as
+    a reviewed crosswalk row would. The join never reads the name itself."""
+    names = tccp_products["tccp_institution_name"].unique()
+    return {n: int(n.rsplit(" ", 1)[1]) for n in names}
+
+
 # ---- CSV round trip (the committed fixture) ------------------------------------------
 BANK_FIXTURE = "synthetic_bank_quarters.csv"
 TCCP_FIXTURE = "synthetic_tccp_products.csv"

@@ -63,6 +63,21 @@ def test_every_readme_headline_figure_is_the_runs() -> None:
         f"({len(f['vintages'])} for this finding)",
         "**Three bank-quarters are excluded**" if f["exclusions"]["count"] == 3 else "?",
     ]
+    pr = f["pricing"]
+    apr, fee = pr["metrics"]["median_purchase_apr"], pr["metrics"]["annual_fee_prevalence"]
+    both = [
+        r
+        for r, v in apr["card_cluster"].items()
+        if v["value"] is not None and fee["card_cluster"][r]["value"] is not None
+    ]
+    expected += [
+        f"resolves {pr['resolved_to_panel_banks']} of {pr['tccp_institutions']} respondents",
+        f"{pr['card_loan_share_resolved']:.1%} of Call Report card",
+        f"the other {pr['unmatched']['credit_unions']} are credit unions",
+        f"{apr['banks_with_value']} values (median {apr['distribution']['median']:.2f}%)",
+        f"annual-fee prevalence has {fee['banks_with_value']}",
+        f"{len(both)} of the {card['size']} card-cluster banks carry both",
+    ]
     if STABILITY.exists():  # scripts/card_cluster_stability.py, on the same cache
         sweep = json.loads(STABILITY.read_text("utf-8"))["by_k"]
         same = [int(k) for k, v in sweep.items() if v["members"] == by_k["21"]]

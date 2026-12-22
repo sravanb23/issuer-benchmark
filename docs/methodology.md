@@ -169,6 +169,69 @@ what kind of bank this is. A higher allowance is more conservative but also sign
 expected losses. They are reported by position only (section 5). The two TCCP metrics are
 descriptors too.
 
+### The pricing metrics: TCCP joined through the reviewed crosswalk
+
+TCCP carries no RSSD, FDIC or NCUA identifier, and its names never equal a Call Report name (0 of
+195). The two pricing metrics therefore reach a bank **only through the reviewed crosswalk**
+(`data/reference/tccp_crosswalk.csv`): each TCCP institution maps to an RSSD ID, or is recorded as
+unmatched, with its evidence, and only rows a person has confirmed are used
+(`sources.tccp.confirmed_mapping`). Product rows join on (RSSD ID, report date). Names are never
+compared at run time, and `compute_metrics` refuses TCCP products without the mapping, so no
+name-matching path remains.
+
+**Coverage at 2025-12-31** (`findings.json`, `pricing`):
+
+| | Institutions | Share of Call Report card loans |
+|---|---|---|
+| TCCP institutions in the release | 195 | |
+| **resolved to a Call Report bank** | **42** | **98.8%** |
+| unmatched: credit unions (file NCUA 5300, not the Call Report) | 152 | |
+| unmatched: proposed, not confirmed (Century Bank, $963 thousand of card loans) | 1 | |
+
+The 42 resolve by exact legal name (36), name plus location evidence (4), and holding company to
+its card bank (2: Synchrony Financial to Synchrony Bank, U.S. Bancorp to U.S. Bank NA). **The 152
+credit unions stay unmatched and counted.** The survey covers card issuers of every charter, and
+credit unions are outside the Call Report universe by design. That is a property of the survey's
+mandate, not a data problem.
+
+| Metric | Banks with a value | Card-loan share | Median | Q1–Q3 | Range |
+|---|---|---|---|---|---|
+| `median_purchase_apr` | 41 | 98.8% | 24.49% | 20.49–28.46% | 0.19–35.99% |
+| `annual_fee_prevalence` | 42 | 98.8% | 0.10 | 0.00–0.33 | 0.00–1.00 |
+
+* **Hoosier Heartland State Bank** resolves, but its one product has no purchase APR, so its median
+  APR is null (`ABSENT`). Its fee prevalence is computed.
+* **Bangor Savings Bank's 0.19% is in the source.** Its one product reports every APR (purchase,
+  by tier, cash advance) at about one hundredth of a plausible level: purchase APRs 0.17–0.25%,
+  cash advance 0.21–0.29%. This looks like percentages entered on the wrong scale. It is reported
+  as filed, not rescaled, and it sets the minimum above.
+
+**The card cluster:** 12 of its 14 banks carry both metrics.
+
+| Bank | Median purchase APR | Share of products with an annual fee |
+|---|---|---|
+| Comenity Bank | 35.99% | 0.10 |
+| Comenity Capital Bank | 31.24% | 0.04 |
+| Credit One Bank NA | 29.99% | 0.64 |
+| Synchrony Bank | 29.78% | 0.13 |
+| Merrick Bank | 29.49% | 0.50 |
+| TD Bank USA NA | 28.70% | 0.00 |
+| Capital One NA | 27.24% | 0.09 |
+| American Express NB | 27.12% | 0.80 |
+| Barclays Bank Delaware | 25.24% | 0.40 |
+| USAA FSB | 24.65% | 0.13 |
+| TCM Bank NA | 21.74% | 0.00 |
+| Stride Bank NA | 20.49% | 0.00 |
+| Varo Bank NA | not surveyed | not surveyed |
+| 1st Financial Bank USA | not surveyed | not surveyed |
+
+Varo and 1st Financial do not appear in the 2025-12-31 TCCP release at all, so `NOT_SURVEYED`
+reflects the survey's panel, not a crosswalk gap.
+
+Both metrics are descriptors (no direction) and are not gated. They are not in the scorecards,
+exhibits or narrative. They could not be gated against the card cluster in any case: 12 values,
+against a minimum of 20 contributing peers.
+
 **Validator relaxations forced by real filings**, each pinned by a test built on the filing that
 forced it:
 
@@ -655,7 +718,8 @@ across one.
 
 **`findings.json`** holds every headline number: the card cluster with each member's features
 and UBPR group, its membership at k = 7, 9 and 21, agreement with UBPR, the distance scale, both
-Oaxaca groupings with intervals, the exclusion count, and the vintage of every source file read
+Oaxaca groupings with intervals, TCCP pricing coverage, the exclusion count, and the vintage of
+every source file read
 (source, report date, retrieval time, origin, SHA-256). The README's figures are checked against
 it.
 
@@ -701,11 +765,17 @@ point a year for interchange), peer grouping, and interchange coverage per clust
 * **UBPR's card-specialist test cannot be reproduced exactly.** Its second test counts securitized
   and sold card balances, which are not loaded. TD Bank USA's failure of that test is inferred
   from its loans/assets ratio.
-* **TCCP does not join to the Call Report on real data.** TCCP carries no RSSD; its names never
-  equal a Call Report name (0 of 195), and 152 of its 195 institutions are credit unions outside
-  the Call Report universe. A reviewed crosswalk (`data/reference/tccp_crosswalk.csv`) maps 42
-  institutions holding 98.8% of Call Report card loans, but the two TCCP metrics still join on
-  exact name, so on real data they compute nothing. Wiring the crosswalk in is an open decision.
+* **TCCP reaches banks only through a hand-reviewed crosswalk.** TCCP carries no identifier, so
+  the join depends on `data/reference/tccp_crosswalk.csv`, which a person must extend and confirm
+  for each new release. A respondent missing from it stops the pricing coverage with an error
+  rather than being skipped. At 2025-12-31 it resolves 42 of 195 respondents, covering 98.8% of
+  Call Report card loans. The other 152 are credit unions, outside the Call Report by the survey's
+  mandate, plus one proposed match not yet confirmed.
+* **TCCP values are issuer-reported and taken as filed.** One respondent, Bangor Savings Bank,
+  reports APRs about a hundredth of a plausible level; it is kept, not rescaled. "Purchase APR
+  median" is undefined by CFPB (`docs/metrics.md`, open TODOs).
+* **The pricing metrics are descriptive only.** Two card specialists (Varo, 1st Financial) are not
+  in the survey, and the card cluster's 12 values are below the minimum for any peer test.
 
 **Method limitations:**
 

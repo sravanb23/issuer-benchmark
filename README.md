@@ -138,8 +138,13 @@ full run takes about seven minutes once the files are cached.
   run requires them.
 * **UBPR's card test cannot be reproduced exactly.** Securitized and sold cards are not loaded,
   so TD Bank USA's failure of the test is inferred from loans/assets.
-* **The two TCCP pricing metrics compute nothing on real data.** They join on exact name, which
-  never matches. A reviewed RSSD crosswalk exists but is not wired in.
+* **TCCP pricing reaches banks only through a hand-reviewed RSSD crosswalk.** TCCP has no
+  identifier. The crosswalk resolves 42 of 195 respondents, covering 98.8% of Call Report card
+  loans; the other 152 are credit unions, outside the Call Report by the survey's design.
+  * Median purchase APR has 41 values (median 24.49%) and annual-fee prevalence has 42.
+  * 12 of the 14 card-cluster banks carry both. Varo and 1st Financial are not in the survey.
+  * The two metrics are descriptors, never gated. Values are taken as filed: Bangor Savings Bank
+    reports APRs of about 0.2%, apparently on the wrong scale, and is not rescaled.
 * **One quarter, cross-sectional.** Pooling quarters would change the resampling unit and was
   ruled out. That is why the card specialists stay untestable.
 * **Three bank-quarters are excluded** for failed data checks. They are listed with their values

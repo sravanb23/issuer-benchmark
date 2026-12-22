@@ -12,6 +12,9 @@ against a file the run produced rather than against an earlier report.
 * **Distance scale.** In the standardized feature space the clusters and the kNN peer sets
   share: every included bank's distance to its 20th-nearest other bank, and the named
   institutions' nearest and 20th-nearest distances against the median of that.
+* **Pricing (TCCP).** The two survey metrics joined through the reviewed RSSD crosswalk:
+  how many TCCP institutions resolve to panel banks, their share of card loans, why the rest
+  are unmatched, each metric's distribution, and the card cluster's values.
 * **Decompositions.** The declared mid-size vs large card-issuer groups (M7), and the
   all-banks contrast on the same UBPR size boundaries, which M7 ran only as a dry run: the
   same ``oaxaca`` on every bank with average assets of $10 billion and over, split at $100
@@ -41,6 +44,7 @@ from issuer_benchmark.analysis.oaxaca import (
     oaxaca,
 )
 from issuer_benchmark.analysis.significance import MIN_CONTRIBUTORS
+from issuer_benchmark.metrics.dictionary import METRICS
 from issuer_benchmark.peers.cluster import PeerGroups, cluster_peers, pairwise_distances
 from issuer_benchmark.peers.features import FeatureSet, standardize
 from issuer_benchmark.peers.validate import agreement
@@ -54,6 +58,7 @@ __all__ = [
     "decomposition_findings",
     "distance_scale",
     "peer_findings",
+    "pricing_findings",
 ]
 
 # The k values at which every run checks the card cluster's membership, besides UBPR's
@@ -287,3 +292,95 @@ def vintages(entries: Sequence[Mapping[str, object]]) -> list[dict[str, object]]
                           "sha256", "size", "stale_when_used")
             }  # fmt: skip
     return sorted(seen.values(), key=lambda x: (str(x["source"]), str(x["report_date"])))
+
+
+PRICING_METRICS: tuple[str, ...] = ("median_purchase_apr", "annual_fee_prevalence")
+
+
+def _distribution(v: pd.Series) -> dict[str, float | int]:
+    v = v.astype("float64")
+    if v.empty:
+        return {"n": 0}
+    q = v.quantile([0.0, 0.25, 0.5, 0.75, 1.0]).to_numpy()
+    return {
+        "n": int(v.size),
+        "min": float(q[0]),
+        "q1": float(q[1]),
+        "median": float(q[2]),
+        "q3": float(q[3]),
+        "max": float(q[4]),
+        "mean": float(v.mean()),
+    }
+
+
+def pricing_findings(
+    tccp_products: pd.DataFrame,
+    crosswalk: pd.DataFrame,
+    panel: pd.DataFrame,
+    *,
+    card_cluster: Sequence[int] = (),
+) -> dict[str, Any]:
+    """Coverage and distributions of the two TCCP pricing metrics on the panel's quarter,
+    joined through the reviewed crosswalk (confirmed rows only). Unmatched TCCP respondents
+    are counted by why they are unmatched, never dropped silently."""
+    from issuer_benchmark.metrics.compute import compute_metrics
+    from issuer_benchmark.sources.tccp import MAPPED_BASES, confirmed_mapping
+
+    mapping = confirmed_mapping(crosswalk)
+    names = set(tccp_products["tccp_institution_name"].astype(str))
+    cw = crosswalk[crosswalk["tccp_institution_name"].isin(names)]
+    missing = names - set(cw["tccp_institution_name"])
+    if missing:
+        raise KeyError(f"TCCP institutions absent from the crosswalk: {sorted(missing)[:10]}")
+    mapped_ids = {mapping[n] for n in names if n in mapping}
+    in_panel = set(panel["rssd_id"].astype("int64"))
+    cards = panel.set_index("rssd_id")["cr_card_loans"].astype("float64")
+    total_cards = float(cards.sum())
+
+    def card_share(ids: Any) -> float:
+        return float(cards.reindex(sorted({int(i) for i in ids})).fillna(0).sum()) / total_cards
+
+    results = compute_metrics(
+        panel, tccp_products, {k: METRICS[k] for k in PRICING_METRICS}, tccp_rssd=mapping
+    ).frame
+    names_by_id = panel.set_index("rssd_id")["institution_name"]
+    metrics: dict[str, Any] = {}
+    for key in PRICING_METRICS:
+        r = results[results["metric"] == key].set_index("rssd_id")
+        has = r["value"].notna()
+        valued = r.index[has]
+        reasons = r.loc[~has, "null_reason"].astype(str).value_counts().to_dict()
+        metrics[key] = {
+            "banks_with_value": int(has.sum()),
+            "card_loan_share_with_value": card_share(valued),
+            "null_reasons": {k: int(v) for k, v in reasons.items()},
+            "distribution": _distribution(r.loc[has, "value"]),
+            "card_cluster": {
+                str(int(i)): {
+                    "name": str(names_by_id.get(i, "")),
+                    "value": None if pd.isna(r.at[i, "value"]) else _f(r.at[i, "value"]),
+                    "null_reason": None
+                    if pd.notna(r.at[i, "value"])
+                    else str(r.at[i, "null_reason"]),
+                }
+                for i in card_cluster
+            },
+        }
+    basis = cw["match_basis"]
+    return {
+        "join": "TCCP institution -> RSSD ID through data/reference/tccp_crosswalk.csv, "
+        "confirmed rows only; names are never matched",
+        "tccp_institutions": len(cw),
+        "resolved_to_panel_banks": len(mapped_ids & in_panel),
+        "mapped_not_in_panel": sorted(mapped_ids - in_panel),
+        "card_loan_share_resolved": card_share(mapped_ids & in_panel),
+        "unmatched": {
+            "credit_unions": int((basis == "unmatched_credit_union").sum()),
+            "no_call_report_filer": int((basis == "unmatched_no_call_report_filer").sum()),
+            "proposed_not_confirmed": int(
+                (basis.isin(MAPPED_BASES) & (cw["status"] == "proposed")).sum()
+            ),
+            "rejected": int((basis.isin(MAPPED_BASES) & (cw["status"] == "rejected")).sum()),
+        },
+        "metrics": metrics,
+    }

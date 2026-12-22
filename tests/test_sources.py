@@ -131,7 +131,7 @@ def test_tests_cannot_reach_the_network() -> None:
 def test_real_sample_flows_through_the_m3_pipeline(bank: pd.DataFrame) -> None:
     tccp = parse_tccp(TCCP).frame
     validate_tccp_products(tccp)
-    results = compute_metrics(bank, tccp).frame
+    results = compute_metrics(bank, tccp, tccp_rssd=confirmed_mapping(load_crosswalk())).frame
     assert set(results["metric"]) == set(METRICS) and len(METRICS) == 22
     assert (results.groupby("metric").size() == len(bank)).all()
 
@@ -554,7 +554,9 @@ _HAVE_QUARTER = all(
 def test_full_real_quarter_end_to_end() -> None:
     q = load_quarter(DATE, Cache(RAW), RefreshPolicy.offline(accept_stale=True))
     assert check_institution_count(q.bank_quarters["rssd_id"], DATE).ok
-    results = compute_metrics(q.bank_quarters, q.tccp_products).frame
+    results = compute_metrics(
+        q.bank_quarters, q.tccp_products, tccp_rssd=confirmed_mapping(load_crosswalk())
+    ).frame
     assert set(results["metric"]) == set(METRICS)
     matched = q.holding_companies["hc_match"] == HcMatch.MATCHED.name
     assert 300 <= q.y9c.y9c_filers <= 500  # Y-9C filers, not the 1,000-1,500 once expected

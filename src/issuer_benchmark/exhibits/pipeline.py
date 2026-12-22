@@ -133,6 +133,7 @@ class Loaded:
     ubpr_groups: pd.Series
     holding_company: dict[int, str] = field(default_factory=dict)
     manifest: RunManifest = field(default_factory=RunManifest)  # every source file read
+    tccp_products: pd.DataFrame | None = None  # target quarter's TCCP release
 
 
 def load_panels(
@@ -141,6 +142,7 @@ def load_panels(
     panels: dict[str, pd.DataFrame] = {}
     exclusions: list[Exclusion] = []
     hc: dict[int, str] = {}
+    tccp_products: pd.DataFrame | None = None
     manifest = RunManifest()
     for date in quarter_range(first, target):
         q = date.date().isoformat()
@@ -150,6 +152,7 @@ def load_panels(
                 panels[q] = ql.bank_quarters
                 exclusions += ql.exclusions
                 manifest.entries += ql.manifest.entries
+                tccp_products = ql.tccp_products
                 h = ql.holding_companies
                 if "hc_name" in h:
                     named = h.dropna(subset=["hc_rssd_id"])
@@ -169,7 +172,7 @@ def load_panels(
     uv = cache.latest("ubpr", pd.Timestamp(target))
     assert uv is not None  # loaded above
     groups = load_ubpr_peer_groups(uv.path, target)
-    return Loaded(panels, exclusions, groups, hc, manifest)
+    return Loaded(panels, exclusions, groups, hc, manifest, tccp_products)
 
 
 @dataclass
@@ -231,6 +234,7 @@ def run(
     from issuer_benchmark.exhibits.deck import build_deck
     from issuer_benchmark.peers.features import build_features
     from issuer_benchmark.peers.validate import cluster_at_ubpr_granularity
+    from issuer_benchmark.sources.tccp import load_crosswalk
 
     cache = Cache(raw_dir)
     policy = policy or RefreshPolicy()
@@ -268,6 +272,14 @@ def run(
         ),
         "decompositions": fnd.decomposition_findings(
             results_t, panel, fs, target, seed=seed, resamples=resamples
+        ),
+        "pricing": None
+        if loaded.tccp_products is None
+        else fnd.pricing_findings(
+            loaded.tccp_products,
+            load_crosswalk(),
+            panel,
+            card_cluster=peer["card_cluster_membership_by_k"][str(pg.k)],
         ),
         "exclusions": {"count": len(rows), "unreviewed": len(unreviewed)},
         "vintages": fnd.vintages(loaded.manifest.entries),
