@@ -77,7 +77,14 @@ def test_every_readme_headline_figure_is_the_runs() -> None:
         f"{apr['banks_with_value']} values (median {apr['distribution']['median']:.2f}%)",
         f"annual-fee prevalence has {fee['banks_with_value']}",
         f"{len(both)} of the {card['size']} card-cluster banks carry both",
+        f"{len(both)} of the {card['size']} specialists are surveyed",
     ]
+    # the descriptive exhibit: one row per card-cluster bank, values as in findings.json
+    for r in both:
+        a, b = apr["card_cluster"][r]["value"], fee["card_cluster"][r]["value"]
+        expected.append(f"| {a:.2f}% | {b:.1%} |")
+    unsurveyed = len(apr["card_cluster"]) - len(both)
+    assert text.count("| not surveyed | not surveyed |") == unsurveyed
     if STABILITY.exists():  # scripts/card_cluster_stability.py, on the same cache
         sweep = json.loads(STABILITY.read_text("utf-8"))["by_k"]
         same = [int(k) for k, v in sweep.items() if v["members"] == by_k["21"]]

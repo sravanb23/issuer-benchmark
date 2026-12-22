@@ -45,6 +45,36 @@ Every figure above is in `findings.json`, which `issuer-benchmark run` writes on
 come from scripts instead: the range of k (`scripts/card_cluster_stability.py`) and the
 silhouette range (`scripts/peer_diagnostics.py`).
 
+### Descriptive exhibit: what the card cluster charges
+
+> **Descriptive only. Not gated.** 12 of the 14 specialists are surveyed, which is below the
+> minimum of 20 for any peer test. These values support no comparison and appear in no
+> scorecard.
+
+Regulatory financials report balances and income, never the price of a card, so pricing
+posture is the one thing they cannot show. CFPB's TCCP survey, joined through the reviewed RSSD
+crosswalk, fills that gap for these banks:
+
+| Card-cluster bank | Median purchase APR | Share of products with an annual fee |
+|---|---|---|
+| Comenity Bank | 35.99% | 10.0% |
+| Comenity Capital Bank | 31.24% | 4.2% |
+| Credit One Bank | 29.99% | 63.6% |
+| Synchrony Bank | 29.78% | 12.5% |
+| Merrick Bank | 29.49% | 50.0% |
+| TD Bank USA | 28.70% | 0.0% |
+| Capital One | 27.24% | 9.4% |
+| American Express National Bank | 27.12% | 80.0% |
+| Barclays Bank Delaware | 25.24% | 40.0% |
+| USAA FSB | 24.65% | 12.5% |
+| TCM Bank | 21.74% | 0.0% |
+| Stride Bank | 20.49% | 0.0% |
+| Varo Bank | not surveyed | not surveyed |
+| 1st Financial Bank USA | not surveyed | not surveyed |
+
+Source: TCCP 2025-12-31, values as filed, from `findings.json` (`pricing.metrics.*.card_cluster`).
+Varo and 1st Financial do not appear in that release.
+
 ## Why the method holds up
 
 Each point below can be checked in a minute.
