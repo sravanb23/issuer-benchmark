@@ -1,0 +1,5 @@
+FAIL FIGURE_MISMATCH    L3:C75  '12.96%': net_interest_margin RSSD 1216022 2025-12-31 value/none: cited 12.96 pct, recomputed 11.96 pct, |difference| 1 > tolerance 0.005 pct
+ESCAPES (1), every one listed:
+  L1:C7  date  'December 31, 2025' value=2025-12-31
+figures recomputed: 37 (36 within tolerance); claims checked: 20
+RESULT: FAIL (1 failures)

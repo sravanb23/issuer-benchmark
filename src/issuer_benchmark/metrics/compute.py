@@ -8,6 +8,13 @@ The grammar is deliberately small:
 * survey metrics: the same, plus ``median(expr)``, ``mean(expr)`` over the institution's
   product rows and ``contains(text_field, 'literal')`` on a product row.
 
+The survey join (TCCP). TCCP carries no RSSD ID and its names never equal a Call Report name,
+so survey rows reach a bank only through the reviewed crosswalk: ``tccp_rssd`` maps a TCCP
+institution name to an RSSD ID (``sources.tccp.confirmed_mapping``: confirmed rows only).
+Product rows are joined to bank rows on (RSSD ID, report date). Names are never compared. A
+TCCP institution the mapping does not name reaches no bank: it stays unmatched, and a bank
+with no mapped survey record is NOT_SURVEYED.
+
 Null propagation (the core rule). A metric is null, never a number, when any field in its
 formula has no usable value (missing, a declared sentinel, or a conditional field the
 rule withheld) or a denominator is zero. Nothing is substituted, no term is dropped. The
@@ -45,11 +52,11 @@ from issuer_benchmark.schema.panel import (
     validate_tccp_products,
 )
 
-__all__ = ["RESULT_COLUMNS", "MetricResults", "compute_metrics", "formula_fields"]
+__all__ = ["RESULT_COLUMNS", "MetricResults", "compute_metrics", "formula_fields", "map_tccp"]
 
 RESULT_COLUMNS = ("rssd_id", "report_date", "metric", "value", "null_reason", "null_detail")
 _AGGREGATES = {"median", "mean"}
-_SURVEY_KEY = ("tccp_institution_name", "tccp_report_date")
+_SURVEY_KEY = ("tccp_rssd_id", "tccp_report_date")
 _PRECEDENCE = list(NullReason)  # declaration order = most specific first
 
 
@@ -264,6 +271,7 @@ def _bank_metric(
 def _survey_metric(
     m: Metric, bank: pd.DataFrame, tccp: pd.DataFrame | None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``tccp`` carries ``tccp_rssd_id`` (from the crosswalk) and only mapped rows."""
     n = len(bank)
     names = formula_fields(m.formula)
     not_surveyed = (
@@ -290,7 +298,7 @@ def _survey_metric(
     if level != "group":
         raise ValueError(f"{m.key}: survey formula must aggregate to the institution")
     group_vals = pd.Series(np.broadcast_to(ev.values, (len(uniques),)), index=uniques)
-    bank_keys = pd.MultiIndex.from_arrays([bank["institution_name"], bank["report_date"]])
+    bank_keys = pd.MultiIndex.from_arrays([bank["rssd_id"].astype("int64"), bank["report_date"]])
     matched = bank_keys.isin(uniques)
     values = np.full(n, np.nan)
     values[matched] = group_vals.reindex(bank_keys[matched]).to_numpy()
@@ -302,15 +310,35 @@ def _survey_metric(
     return values, reason, detail
 
 
+def map_tccp(tccp_products: pd.DataFrame, tccp_rssd: Mapping[str, int]) -> pd.DataFrame:
+    """The product rows whose institution the crosswalk maps, with ``tccp_rssd_id``."""
+    ids = tccp_products["tccp_institution_name"].map(dict(tccp_rssd))
+    out = tccp_products[ids.notna()].copy()
+    out["tccp_rssd_id"] = ids[ids.notna()].astype("int64")
+    return out
+
+
 def compute_metrics(
     bank_quarters: pd.DataFrame,
     tccp_products: pd.DataFrame | None = None,
     metrics: Mapping[str, Metric] = METRICS,
+    *,
+    tccp_rssd: Mapping[str, int] | None = None,
 ) -> MetricResults:
-    """Compute every metric for every institution-quarter, with null reasons."""
+    """Compute every metric for every institution-quarter, with null reasons.
+
+    Survey products join through ``tccp_rssd`` (TCCP name -> RSSD ID, reviewed crosswalk),
+    which is required whenever ``tccp_products`` is given: there is no name-matching
+    fallback."""
     validate_bank_quarters(bank_quarters)
     if tccp_products is not None:
         validate_tccp_products(tccp_products)
+        if tccp_rssd is None:
+            raise ValueError(
+                "TCCP products join to banks only through the reviewed RSSD crosswalk: pass "
+                "tccp_rssd (sources.tccp.confirmed_mapping); names are never matched"
+            )
+        tccp_products = map_tccp(tccp_products, tccp_rssd)
     bank = bank_quarters.reset_index(drop=True)
     quarter = bank["report_date"].dt.quarter.to_numpy(dtype="float64")
     cache: dict[str, tuple] = {}

@@ -298,8 +298,10 @@ _INTERCHANGE_RULE = (
 
 _SURVEY_GROUPING = (
     "Survey formula: evaluated over the issuer's product rows (tccp_product_name) and "
-    "aggregated per (tccp_institution_name, tccp_report_date); median() and mean() ignore "
-    "products whose value is missing or a declared sentinel."
+    "aggregated per (RSSD ID, tccp_report_date), the RSSD ID coming from the reviewed "
+    "crosswalk data/reference/tccp_crosswalk.csv (confirmed rows only; names are never "
+    "matched); median() and mean() ignore products whose value is missing or a declared "
+    "sentinel. A bank no confirmed crosswalk row reaches is NOT_SURVEYED."
 )
 
 _METRICS: tuple[Metric, ...] = (

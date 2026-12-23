@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
+import re
 import socket
 import sys
 import urllib.request
@@ -234,6 +236,16 @@ def test_a_missing_relationship_file_alone_also_stops_the_run(tmp_path: Path) ->
     assert "FR Y-9C for" not in str(info.value)
 
 
+def test_a_missing_tccp_workbook_alone_also_stops_the_run(tmp_path: Path) -> None:
+    cache = Cache(tmp_path)
+    for source in ("y9c", "nic_relationships"):
+        f = tmp_path / f"{source}.zip"
+        f.write_bytes(b"placeholder")
+        cache.import_manual(source, TARGET, f, retrieved_at=datetime.now(UTC), origin="test")
+    with pytest.raises(pipeline.ManualDataMissing, match="CFPB TCCP workbook"):
+        pipeline.preflight(cache, TARGET)
+
+
 # ---- 7. no exhibit calls an LLM or the network ----------------------------------------------
 _FORBIDDEN = {"anthropic", "urllib", "http", "requests", "socket", "httpx",
               "issuer_benchmark.narrative.draft"}  # fmt: skip
@@ -275,7 +287,7 @@ def _free_port() -> int:
 def test_one_command_produces_a_deck_and_a_running_dashboard(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     cache = Cache(raw)
-    for source in ("y9c", "nic_relationships"):  # the manual drop, as a person would import it
+    for source in ("y9c", "nic_relationships", "tccp"):  # the manual drop, as a person imports it
         f = tmp_path / f"{source}.zip"
         f.write_bytes(b"placeholder")
         cache.import_manual(source, TARGET, f, retrieved_at=datetime.now(UTC), origin="test")
@@ -304,6 +316,52 @@ def test_one_command_produces_a_deck_and_a_running_dashboard(tmp_path: Path) -> 
         assert result.server is not None
         result.server.terminate()
         result.server.wait(timeout=30)
+
+
+class _Echo:
+    """A DraftModel that copies every figure marker the fact sheet offers; ``corrupt``
+    changes the first one's display value, as a unit or arithmetic slip would."""
+
+    name = "echo"
+
+    def __init__(self, corrupt: bool) -> None:
+        self.corrupt = corrupt
+
+    def complete(self, system: str, prompt: str) -> str:
+        markers = re.findall(r"\[[^\[\]]+\]\{fig [^}]+\}", prompt)
+        if self.corrupt:
+            head, tail = markers[0].split("]{", 1)
+            markers[0] = re.sub(r"\d", "9", head, count=1) + "]{" + tail
+        return "; ".join(markers)
+
+
+def test_the_run_drafts_and_validates_the_narrative_and_a_corrupted_draft_fails_it(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw"
+    cache = Cache(raw)
+    for source in ("y9c", "nic_relationships", "tccp"):
+        f = tmp_path / f"{source}.zip"
+        f.write_bytes(b"placeholder")
+        cache.import_manual(source, TARGET, f, retrieved_at=datetime.now(UTC), origin="test")
+
+    def synthetic(_cache: Cache, _policy: RefreshPolicy, target: str) -> pipeline.Loaded:
+        ps = panels()
+        return pipeline.Loaded(ps, excluded(), ubpr_groups(ps[target]))
+
+    kw = dict(raw_dir=raw, policy=RefreshPolicy.offline(), target=TARGET, seed=SEED,
+              resamples=RESAMPLES, loader=synthetic, log=lambda _m: None,
+              start_dashboard=False, narrative=True)  # fmt: skip
+    ok = pipeline.run(gapped_bank(), out_dir=tmp_path / "ok", model=_Echo(False), **kw)  # type: ignore[arg-type]
+    assert ok.narrative is not None and "RESULT: PASS" in ok.narrative.with_suffix(
+        ".validation.txt"
+    ).read_text("utf-8")
+    findings = json.loads((tmp_path / "ok" / "findings.json").read_text("utf-8"))
+    assert {"peer_grouping", "distance_scale", "decompositions", "vintages"} <= set(findings)
+    with pytest.raises(pipeline.RunFailed, match="failed validation"):
+        pipeline.run(gapped_bank(), out_dir=tmp_path / "bad", model=_Echo(True), **kw)  # type: ignore[arg-type]
+    bad = next((tmp_path / "bad").glob("narrative_*.validation.txt")).read_text("utf-8")
+    assert "RESULT: FAIL" in bad  # the failing draft and its report are kept, not discarded
 
 
 def test_the_loopback_exception_is_opt_in() -> None:
