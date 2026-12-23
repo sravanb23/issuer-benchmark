@@ -146,7 +146,9 @@ It downloads the twelve quarters of Call Report and UBPR from FFIEC CDR, then wr
 It then starts the workbench on http://127.0.0.1:8501. Add `--narrative` (with
 `ANTHROPIC_API_KEY` set) to draft and validate the narrative in the same run; a draft that fails
 validation fails the run. `issuer-benchmark validate-narrative <file>` checks any narrative
-against the pipeline.
+against the pipeline. [docs/example_narrative/](docs/example_narrative/) holds a real draft from
+the run of record, its validation report (37 figures recomputed, all within tolerance) and a copy
+with one digit changed that fails. Reading them needs no key.
 
 Agency files are cached under `data/raw/` (git-ignored); none is committed. On a laptop the
 full run takes about seven minutes once the files are cached.

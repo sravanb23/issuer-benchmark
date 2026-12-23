@@ -1,0 +1,7 @@
+model: claude-opus-5-5
+prompt sha256: 0ff43acae25c8ac408c9583cfe514df65b221977027a4ac8cf4aec59995af8f9
+
+ESCAPES (1), every one listed:
+  L1:C7  date  'December 31, 2025' value=2025-12-31
+figures recomputed: 37 (37 within tolerance); claims checked: 20
+RESULT: PASS (0 failures)
